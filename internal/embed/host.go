@@ -68,7 +68,10 @@ func (h *Host) OpenTUN(_ string, mtu int) (tun.Device, error) {
 	h.mu.Lock()
 	h.cur.MTU = mtu
 	h.mu.Unlock()
-	return tun.CreateTUNFromFile(os.NewFile(uintptr(h.fd), "utun"), mtu)
+	// MTU 0: the sandboxed extension may not set it on the utun itself
+	// (SIOCSIFMTU fails with EPERM); the system sets it from the network
+	// settings, which carry h.cur.MTU.
+	return tun.CreateTUNFromFile(os.NewFile(uintptr(h.fd), "utun"), 0)
 }
 
 func (h *Host) update(f func(*Settings)) error {
