@@ -3,9 +3,11 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -397,5 +399,33 @@ func TestSubnetRoutesNeedOfferAndApproval(t *testing.T) {
 	req.AdvertiseRoutes = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}
 	if _, code := post(t, ts.URL, req); code != http.StatusBadRequest {
 		t.Fatalf("default route offered: %d", code)
+	}
+}
+
+// A node on the server's own host connects over loopback and may
+// advertise one of the host's addresses, and only those (ADR-0080).
+func TestEndpointFromThisHost(t *testing.T) {
+	host := netip.MustParseAddr("159.69.144.16")
+	s := &Server{cfg: Config{HostAddrs: func() ([]netip.Addr, error) { return []netip.Addr{netip.MustParseAddr("127.0.0.1"), host}, nil }}}
+	loop := netip.MustParseAddr("127.0.0.1")
+	if err := s.checkEndpoint("159.69.144.16:51820", loop); err != nil {
+		t.Fatalf("own address from loopback: %v", err)
+	}
+	if err := s.checkEndpoint("[::ffff:159.69.144.16]:51820", netip.MustParseAddr("::1")); err != nil {
+		t.Fatalf("mapped own address from ::1: %v", err)
+	}
+	if s.checkEndpoint("203.0.113.5:51820", loop) == nil {
+		t.Fatal("another host's address accepted from loopback")
+	}
+	if s.checkEndpoint("159.69.144.16:51820", netip.MustParseAddr("198.51.100.7")) == nil {
+		t.Fatal("the server's address accepted from elsewhere")
+	}
+	s.cfg.HostAddrs = func() ([]netip.Addr, error) { return nil, errors.New("no interfaces") }
+	if s.checkEndpoint("159.69.144.16:51820", loop) == nil {
+		t.Fatal("accepted without the host's addresses")
+	}
+	addrs, err := interfaceAddrs()
+	if err != nil || !slices.Contains(addrs, loop) {
+		t.Fatalf("interface addresses: %v %v", addrs, err)
 	}
 }

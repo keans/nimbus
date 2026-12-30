@@ -95,7 +95,7 @@ sequenceDiagram
    - It sends `POST /api/v1/register` with public key, hostname, endpoint and a timestamp, plus a MAC that proves it owns the private key and covers every field the server acts on, the exit and route offers and the auth key's digest included ([ADR-0011](adr/0011-registration-proof-of-possession.md), [ADR-0067](adr/0067-hardening-after-review.md)). On its first join it also sends a managed auth key ([ADR-0017](adr/0017-managed-auth-keys.md)).
    - The server checks, in order:
      - the input ([ADR-0013](adr/0013-validate-control-plane-data.md));
-     - the endpoint: the client's own address or an allowed range ([ADR-0015](adr/0015-endpoint-policy.md), [ADR-0018](adr/0018-endpoint-allowlist.md)), with the client address resolved through trusted proxies ([ADR-0016](adr/0016-trusted-proxies.md));
+     - the endpoint: the client's own address or an allowed range ([ADR-0015](adr/0015-endpoint-policy.md), [ADR-0018](adr/0018-endpoint-allowlist.md)), or for a client on loopback, a node on the server's host, one of the host's addresses, which such a node advertises instead of loopback ([ADR-0080](adr/0080-server-host-node-endpoint.md)), with the client address resolved through trusted proxies ([ADR-0016](adr/0016-trusted-proxies.md));
      - the proof and its freshness;
      - that the key has not been revoked ([ADR-0014](adr/0014-node-removal-and-revocation.md));
      - for unknown keys only: that the auth key is valid, unexpired, unrevoked and, if single-use, unused. It is consumed in the same transaction that stores the node and the new map version ([ADR-0019](adr/0019-one-transaction-per-state-change.md)). Failed attempts count against a per-IP rate limit ([ADR-0012](adr/0012-control-plane-transport-hardening.md)).

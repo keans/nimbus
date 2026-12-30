@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -54,6 +55,9 @@ type Config struct {
 	// EndpointAllow lists ranges a node may advertise as its endpoint in
 	// addition to the address it connects from (ADR-0018).
 	EndpointAllow []netip.Prefix
+	// HostAddrs lists this host's addresses, which a node on this host may
+	// advertise (ADR-0080); nil reads the network interfaces. For tests.
+	HostAddrs func() ([]netip.Addr, error)
 	// TrustedProxies are reverse proxies whose X-Forwarded-For header is
 	// believed (ADR-0016).
 	TrustedProxies []netip.Prefix
@@ -654,13 +658,14 @@ func (s *Server) uniqueHostnameLocked(want, selfID string) string {
 // checkEndpoint enforces ADR-0015 and ADR-0018: the endpoint must be a
 // literal IP that is either the address the node connects from or inside an
 // administrator-approved range, so a member cannot point peers at arbitrary
-// third parties.
+// third parties. A node that connects over loopback runs on this host and
+// may advertise one of its addresses (ADR-0080).
 func (s *Server) checkEndpoint(endpoint string, client netip.Addr) error {
 	ip := parseHostAddr(endpoint)
 	if !ip.IsValid() {
 		return fmt.Errorf("endpoint host must be an IP address, got %q", endpoint)
 	}
-	if ip == client || containsAddr(s.cfg.EndpointAllow, ip) {
+	if ip == client || containsAddr(s.cfg.EndpointAllow, ip) || client.IsLoopback() && s.hostAddr(ip) {
 		return nil
 	}
 	msg := fmt.Sprintf("endpoint %s is neither the address this node connects from (%s) nor in a range allowed with --endpoint-allow", ip, client)
@@ -674,6 +679,37 @@ func (s *Server) checkEndpoint(endpoint string, client netip.Addr) error {
 			"--endpoint-allow=%s", msg, client, netip.PrefixFrom(ip, bits).Masked())
 	}
 	return fmt.Errorf("%s. Start the node with --endpoint=%s:<port>, or have the administrator allow its range with --endpoint-allow", msg, client)
+}
+
+// hostAddr reports whether ip is an address of this host.
+func (s *Server) hostAddr(ip netip.Addr) bool {
+	list := s.cfg.HostAddrs
+	if list == nil {
+		list = interfaceAddrs
+	}
+	addrs, err := list()
+	if err != nil {
+		if s.log != nil {
+			s.log.Warn("this host's addresses", "err", err)
+		}
+		return false
+	}
+	return slices.Contains(addrs, ip.Unmap())
+}
+
+// interfaceAddrs are the addresses of this host's network interfaces.
+func interfaceAddrs() ([]netip.Addr, error) {
+	ifaddrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
+	var out []netip.Addr
+	for _, a := range ifaddrs {
+		if p, err := netip.ParsePrefix(a.String()); err == nil {
+			out = append(out, p.Addr().Unmap())
+		}
+	}
+	return out, nil
 }
 
 func (s *Server) handleMap(w http.ResponseWriter, r *http.Request) {

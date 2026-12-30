@@ -171,6 +171,9 @@ type Agent struct {
 	// localFn finds the current local address towards the server; nil
 	// means localTo. Tests replace it.
 	localFn func(ctx context.Context) (netip.AddrPort, error)
+	// outwardFn finds this host's address towards the internet; nil means
+	// outward. Tests replace it.
+	outwardFn func(v6 bool) (netip.Addr, error)
 	// apiAddr caches the server's resolved API address for localTo, so the
 	// network check does not query DNS every few seconds. Only netLoop
 	// uses it.
@@ -423,7 +426,7 @@ func (a *Agent) discover(ctx context.Context, query func(context.Context, netip.
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	old, oldLocal := a.endpoint, a.local
-	a.endpoint = pub.String()
+	a.endpoint = a.offLoopback(pub).String()
 	a.setLocal()
 	return a.endpoint != old || a.local != oldLocal, nil
 }
@@ -500,10 +503,64 @@ func (a *Agent) checkLocal(ctx context.Context) bool {
 	a.localAddr = local
 	if a.cfg.Endpoint == "" {
 		// Until STUN answers, or if the server has none.
-		a.endpoint = local.String()
+		a.endpoint = a.offLoopback(local).String()
 	}
 	a.setLocal()
 	return true
+}
+
+// offLoopback replaces a loopback endpoint with this host's address
+// towards the internet. STUN and the route to the server find loopback
+// when the server runs on this host and its name resolves to loopback
+// here, as /etc/hosts often has it; peers elsewhere could never use that
+// (ADR-0080). With a loopback server URL, as in a test on one machine,
+// loopback is what the peers use too, and it stays.
+func (a *Agent) offLoopback(ap netip.AddrPort) netip.AddrPort {
+	ip := ap.Addr().Unmap()
+	if !ip.IsLoopback() || loopbackURL(a.cfg.ServerURL) {
+		return ap
+	}
+	find := a.outwardFn
+	if find == nil {
+		find = outward
+	}
+	out, err := find(ip.Is6())
+	if err != nil || !out.IsValid() || out.IsLoopback() {
+		a.log.Debug("server on this host, no other address to advertise", "err", err)
+		return ap
+	}
+	return netip.AddrPortFrom(out, ap.Port())
+}
+
+// loopbackURL reports whether the URL's host is localhost or a loopback
+// address.
+func loopbackURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	h := u.Hostname()
+	if strings.EqualFold(h, "localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(h)
+	return err == nil && ip.IsLoopback()
+}
+
+// outward is the address the kernel picks towards the internet, for IPv6
+// with v6. It sends nothing: the destination is a documentation address
+// (RFC 5737, RFC 3849), only routed by the default route.
+func outward(v6 bool) (netip.Addr, error) {
+	dst := "192.0.2.1:9"
+	if v6 {
+		dst = "[2001:db8::1]:9"
+	}
+	c, err := net.Dial("udp", dst)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	defer c.Close()
+	return c.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap(), nil
 }
 
 // localTo is the local address the kernel picks towards the server's API,

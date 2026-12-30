@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- A node on the server's own host, as `server init --join-self` sets up, advertised `127.0.0.1` as its endpoint when the host's name resolved to loopback there, and no peer could reach it directly. It now advertises the host's address towards the internet, which the server accepts from a node on its host ([ADR-0080](docs/adr/0080-server-host-node-endpoint.md)). Update the server and that node, then restart the node.
 - Switching off the macOS or iOS app's tunnel took 20 seconds and logged errors about refused network settings. The extension now leaves removing the settings to the system ([ADR-0079](docs/adr/0079-extension-stop-leaves-settings-to-the-system.md)), and closing the tunnel no longer waits for a packet that never comes: it reads a non-blocking copy of the system's descriptor, as wireguard-go does for a tunnel it opens.
 
 ## 0.1.3 — 2026-12-30

@@ -18,7 +18,7 @@ The process is defined in [0001](0001-record-architecture-decisions.md). New ADR
 | [0012](0012-control-plane-transport-hardening.md) | Control-plane transport hardening | accepted, amended by 0016, 0017, 0020, 0022, 0066 |
 | [0013](0013-validate-control-plane-data.md) | Validate control-plane data on server and agent | accepted, amended by 0015, 0026, 0029, 0030, 0033 |
 | [0014](0014-node-removal-and-revocation.md) | Node removal and revocation through a local admin socket | accepted, amended by 0017, 0037 |
-| [0015](0015-endpoint-policy.md) | Endpoint policy: endpoints must match the registration source | accepted, amended by 0018, 0022, 0026 |
+| [0015](0015-endpoint-policy.md) | Endpoint policy: endpoints must match the registration source | accepted, amended by 0018, 0022, 0026, 0080 |
 | [0016](0016-trusted-proxies.md) | Client address behind trusted reverse proxies | accepted |
 | [0017](0017-managed-auth-keys.md) | Managed, revocable auth keys | accepted, amended by 0019 |
 | [0018](0018-endpoint-allowlist.md) | Endpoint allowlist replaces the `any` policy | accepted, amended by 0026 |
@@ -29,7 +29,7 @@ The process is defined in [0001](0001-record-architecture-decisions.md). New ADR
 | [0023](0023-config-file.md) | Optional YAML config file, read with cleanenv | accepted |
 | [0024](0024-documentation-site-hugo.md) | Documentation site built with Hugo | accepted, amended by 0025 |
 | [0025](0025-geekdoc-theme.md) | hugo-geekdoc theme for the documentation site | accepted |
-| [0026](0026-nat-traversal.md) | NAT traversal: STUN on the coordination server and hole punching | accepted, amended by 0027, 0028, 0053, 0067, 0071 |
+| [0026](0026-nat-traversal.md) | NAT traversal: STUN on the coordination server and hole punching | accepted, amended by 0027, 0028, 0053, 0067, 0071, 0080 |
 | [0027](0027-relay.md) | Relay on the coordination server for nodes that cannot connect directly | accepted, amended by 0028, 0036, 0063, 0066, 0067 |
 | [0028](0028-roaming.md) | Roaming: follow a node to another network without a restart | accepted |
 | [0029](0029-ipv6-overlay.md) | Optional IPv6 overlay addresses, derived from the IPv4 ones | accepted |
@@ -80,6 +80,7 @@ The process is defined in [0001](0001-record-architecture-decisions.md). New ADR
 | [0074](0074-server-url-with-a-name.md) | Suggest a DNS name for the server URL | accepted |
 | [0075](0075-dns-inside-the-extension-tunnel.md) | DNS inside the extension's tunnel | accepted |
 | [0076](0076-cli-consistency.md) | One meaning per environment variable, and grouped help | accepted |
-| [0077](0077-server-host-joins-the-mesh.md) | The server host can join the mesh in server init | accepted |
+| [0077](0077-server-host-joins-the-mesh.md) | The server host can join the mesh in server init | accepted, amended by 0080 |
 | [0078](0078-server-init-makes-no-join-code.md) | server init creates no join code | accepted |
 | [0079](0079-extension-stop-leaves-settings-to-the-system.md) | An extension's stop leaves the network settings to the system | accepted |
+| [0080](0080-server-host-node-endpoint.md) | A node on the server's host advertises the host's address, not loopback | accepted |
