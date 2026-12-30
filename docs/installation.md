@@ -21,13 +21,20 @@ See [Development](development.md) for cross-compilation, tests and release build
 
 ## Release packages
 
-The release workflow targets Linux and macOS on amd64 and arm64 ([ADR-0059](adr/0059-releases-and-packages.md)):
+The release workflow targets Linux and macOS on amd64 and arm64 ([ADR-0059](adr/0059-releases-and-packages.md)). Releases are on [GitHub](https://github.com/keans/nimbus/releases); download a package from there and install it:
 
 ```sh
-brew install keans/nimbus/nimbus                 # macOS; later: sudo brew services start nimbus
-sudo apt install ./nimbus_<version>_amd64.deb     # Debian, Ubuntu: /usr/bin/nimbus and the agent's systemd unit
-sudo dnf install ./nimbus-<version>-1.x86_64.rpm  # Fedora, RHEL
+brew install keans/nimbus/nimbus
+sudo brew services start nimbus
+
+V=0.1.0                                           # the release, without the leading v
+curl -fLO "https://github.com/keans/nimbus/releases/download/v${V}/nimbus_${V}_amd64.deb"
+sudo apt install "./nimbus_${V}_amd64.deb"        # Debian, Ubuntu: /usr/bin/nimbus and the agent's systemd unit
+curl -fLO "https://github.com/keans/nimbus/releases/download/v${V}/nimbus-${V}-1.x86_64.rpm"
+sudo dnf install "./nimbus-${V}-1.x86_64.rpm"     # Fedora, RHEL
 ```
+
+On arm64 the packages are `nimbus_${V}_arm64.deb` and `nimbus-${V}-1.aarch64.rpm`. Without a package manager, take the bare binary of the latest release, `nimbus-<os>-<arch>` (for example `nimbus-linux-amd64` or `nimbus-darwin-arm64`), from `https://github.com/keans/nimbus/releases/latest/download/` and install it with `sudo install -m 755`. Upgrade by installing a newer package the same way, or with `brew upgrade nimbus`. Until there are apt and yum repositories, `apt upgrade` and `dnf upgrade` do not find new versions.
 
 Each release also has tarballs, the bare binaries for `nimbus server --downloads`, and `NimbusCore.xcframework.zip` for the apps. `SHA256SUMS` covers them all and is signed keylessly with cosign by the release workflow:
 

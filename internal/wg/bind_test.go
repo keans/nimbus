@@ -37,9 +37,7 @@ func TestBindDiscoversAndHidesSTUN(t *testing.T) {
 	seen := make(chan []byte, 16)
 	for _, fn := range fns {
 		go func() {
-			bufs := [][]byte{make([]byte, 2048)}
-			sizes := []int{0}
-			eps := []conn.Endpoint{nil}
+			bufs, sizes, eps := batch()
 			for {
 				n, err := fn(bufs, sizes, eps)
 				if err != nil {
@@ -87,6 +85,17 @@ func TestBindDiscoversAndHidesSTUN(t *testing.T) {
 	}
 }
 
+// batch returns buffers as wireguard-go passes them: a whole batch, which
+// StdNetBind needs on Linux, where it reads into the batch's last slots
+// and splits coalesced datagrams into the others.
+func batch() ([][]byte, []int, []conn.Endpoint) {
+	bufs := make([][]byte, conn.IdealBatchSize)
+	for i := range bufs {
+		bufs[i] = make([]byte, 1<<16)
+	}
+	return bufs, make([]int, len(bufs)), make([]conn.Endpoint, len(bufs))
+}
+
 // recvLoop stands in for wireguard-go's receive loop and reports what it
 // would see.
 type recvd struct {
@@ -99,9 +108,7 @@ func recvLoop(t *testing.T, fns []conn.ReceiveFunc) chan recvd {
 	ch := make(chan recvd, 16)
 	for _, fn := range fns {
 		go func() {
-			bufs := [][]byte{make([]byte, 2048)}
-			sizes := []int{0}
-			eps := []conn.Endpoint{nil}
+			bufs, sizes, eps := batch()
 			for {
 				n, err := fn(bufs, sizes, eps)
 				if err != nil {
@@ -248,7 +255,7 @@ func TestBindRelayStream(t *testing.T) {
 	// In: through the last receive function, from the peer's endpoint.
 	go func() { _ = relay.WriteFrame(relaySide, relay.AppendData(nil, relay.TypeRecv, peer, []byte("wg in"))) }()
 	stream := fns[len(fns)-1]
-	bufs, sizes, eps := [][]byte{make([]byte, 2048)}, []int{0}, []conn.Endpoint{nil}
+	bufs, sizes, eps := batch()
 	if n, err := stream(bufs, sizes, eps); err != nil || n != 1 || string(bufs[0][:sizes[0]]) != "wg in" ||
 		eps[0].DstToString() != RelayPrefix+peer.String() {
 		t.Fatalf("received %d %q from %v, %v", n, bufs[0][:sizes[0]], eps[0], err)
