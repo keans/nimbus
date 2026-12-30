@@ -31,7 +31,7 @@ sudo apt update && sudo apt install nimbus
 Or install a package from a release:
 
 ```sh
-V=0.1.2
+V=0.1.4
 ARCH=$(dpkg --print-architecture)   # amd64 or arm64
 curl -fLO "https://github.com/keans/nimbus/releases/download/v${V}/nimbus_${V}_${ARCH}.deb"
 sudo apt install "./nimbus_${V}_${ARCH}.deb"
@@ -40,7 +40,7 @@ sudo apt install "./nimbus_${V}_${ARCH}.deb"
 ### Fedora, RHEL and other rpm-based systems
 
 ```sh
-V=0.1.2
+V=0.1.4
 ARCH=$(uname -m)                    # x86_64 or aarch64
 curl -fLO "https://github.com/keans/nimbus/releases/download/v${V}/nimbus-${V}-1.${ARCH}.rpm"
 sudo dnf install "./nimbus-${V}-1.${ARCH}.rpm"

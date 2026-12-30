@@ -26,7 +26,8 @@ import (
 
 // The agent in an extension: it joins with a join code, hands its
 // addresses, routes and DNS to the extension as settings, serves its API
-// through provider messages, and takes the settings back when it stops.
+// through provider messages, and leaves the settings to the system when
+// it stops.
 func TestTunnel(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "db"))
 	if err != nil {
@@ -121,11 +122,14 @@ func TestTunnel(t *testing.T) {
 		t.Fatalf("malformed request: %+v", resp)
 	}
 
+	// The extension stops: the system removes the settings, and would not
+	// answer new ones in time.
+	before := host.Current()
 	if err := tn.Stop(); err != nil {
 		t.Fatal(err)
 	}
-	if last := host.Current(); len(last.Addresses) != 0 || len(last.Routes) != 0 {
-		t.Fatalf("settings after stop: %+v", last)
+	if last := host.Current(); !equal(last, before) || len(last.Addresses) == 0 {
+		t.Fatalf("settings after stop: %+v, want %+v", last, before)
 	}
 
 	// Started again without a join code, from the remembered settings,

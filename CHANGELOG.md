@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.4 — 2026-12-30
+
+### Fixed
+
+- Switching off the macOS or iOS app's tunnel took 20 seconds and logged errors about refused network settings. The extension now leaves removing the settings to the system ([ADR-0079](docs/adr/0079-extension-stop-leaves-settings-to-the-system.md)), and closing the tunnel no longer waits for a packet that never comes: it reads a non-blocking copy of the system's descriptor, as wireguard-go does for a tunnel it opens.
+
 ## 0.1.3 — 2026-12-30
 
 ### Breaking changes

@@ -80,7 +80,7 @@ package in this repository wraps it (`NimbusAPI`: `NimbusClient`,
 
 ### Packet tunnel provider
 
-macOS and iOS apps run the core in a Network Extension ([ADR-0047](adr/0047-network-extension.md)). The app's repository adds this repository's Swift package (`Package.swift`), at a released version (`.package(url: "https://github.com/keans/nimbus", exact: "0.1.2")`), whose tag points at the release's XCFramework, or as a local checkout after `make apple-lib` ([ADR-0059](adr/0059-releases-and-packages.md)). It keeps the extension target, which forwards to `NimbusTunnel`:
+macOS and iOS apps run the core in a Network Extension ([ADR-0047](adr/0047-network-extension.md)). The app's repository adds this repository's Swift package (`Package.swift`), at a released version (`.package(url: "https://github.com/keans/nimbus", exact: "0.1.4")`), whose tag points at the release's XCFramework, or as a local checkout after `make apple-lib` ([ADR-0059](adr/0059-releases-and-packages.md)). It keeps the extension target, which forwards to `NimbusTunnel`:
 
 ```swift
 import NetworkExtension

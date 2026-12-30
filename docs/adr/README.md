@@ -82,3 +82,4 @@ The process is defined in [0001](0001-record-architecture-decisions.md). New ADR
 | [0076](0076-cli-consistency.md) | One meaning per environment variable, and grouped help | accepted |
 | [0077](0077-server-host-joins-the-mesh.md) | The server host can join the mesh in server init | accepted |
 | [0078](0078-server-init-makes-no-join-code.md) | server init creates no join code | accepted |
+| [0079](0079-extension-stop-leaves-settings-to-the-system.md) | An extension's stop leaves the network settings to the system | accepted |

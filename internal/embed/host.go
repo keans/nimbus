@@ -9,12 +9,14 @@ package embed
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/netip"
 	"os"
 	"slices"
 	"sync"
 
+	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/tun"
 
 	"github.com/keans/nimbus/internal/agent"
@@ -50,6 +52,10 @@ type Host struct {
 	mu  sync.Mutex
 	cur Settings
 	tun *dnsTUN // the open tunnel, which answers DNS (ADR-0075)
+	// stopping: the extension is stopping. The system removes the
+	// tunnel's settings itself then, and does not answer new ones until a
+	// timeout, so the agent's cleanup changes nothing.
+	stopping bool
 }
 
 // NewHost returns a Host for the tunnel file descriptor fd that calls
@@ -76,10 +82,16 @@ func (h *Host) OpenTUN(_ string, mtu int) (tun.Device, error) {
 	case h.fd < 0:
 		err = errors.New("no tunnel file descriptor")
 	default:
+		var f *os.File
+		if f, err = pollable(h.fd); err != nil {
+			break
+		}
 		// MTU 0: the sandboxed extension may not set it on the utun
 		// itself (SIOCSIFMTU fails with EPERM); the system sets it from
 		// the network settings, which carry h.cur.MTU.
-		dev, err = tun.CreateTUNFromFile(os.NewFile(uintptr(h.fd), "utun"), 0)
+		if dev, err = tun.CreateTUNFromFile(f, 0); err != nil {
+			f.Close()
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -89,6 +101,23 @@ func (h *Host) OpenTUN(_ string, mtu int) (tun.Device, error) {
 	h.tun = t
 	h.mu.Unlock()
 	return t, nil
+}
+
+// pollable returns a non-blocking copy of fd that Go's poller reads, as
+// wireguard-go's CreateTUN does for a utun it opens. A blocking read is
+// not interrupted by Close: closing the device would wait for a packet,
+// and the extension's stop for the system's timeout. The copy leaves the
+// system's descriptor to the system.
+func pollable(fd int) (*os.File, error) {
+	dup, err := unix.Dup(fd)
+	if err != nil {
+		return nil, fmt.Errorf("tunnel file descriptor: %w", err)
+	}
+	if err := unix.SetNonblock(dup, true); err != nil {
+		unix.Close(dup)
+		return nil, fmt.Errorf("tunnel file descriptor: %w", err)
+	}
+	return os.NewFile(uintptr(dup), "utun"), nil
 }
 
 // ServeDNS answers the queries the system sends to the overlay network's
@@ -112,6 +141,9 @@ func (h *Host) ServeDNS(ctx context.Context, srv *dns.Server, prefix netip.Prefi
 func (h *Host) update(f func(*Settings)) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.stopping {
+		return nil
+	}
 	next := h.cur
 	next.Addresses = slices.Clone(h.cur.Addresses)
 	next.Routes = slices.Clone(h.cur.Routes)
@@ -139,7 +171,8 @@ func (h *Host) Configure(_ string, addrs []netip.Prefix) error {
 	})
 }
 
-// Teardown removes everything: the extension is stopping.
+// Teardown removes everything: the agent is stopping. When the extension
+// stops too, the system does that itself.
 func (h *Host) Teardown(string, []netip.Prefix) error {
 	return h.update(func(s *Settings) { *s = Settings{MTU: s.MTU} })
 }
