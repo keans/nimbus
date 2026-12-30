@@ -24,7 +24,8 @@ See [Development](development.md) for cross-compilation, tests and release build
 The release workflow targets Linux and macOS on amd64 and arm64 ([ADR-0059](adr/0059-releases-and-packages.md)). Releases are on [GitHub](https://github.com/keans/nimbus/releases); download a package from there and install it:
 
 ```sh
-brew install keans/nimbus/nimbus
+brew tap keans/nimbus
+brew install nimbus
 sudo brew services start nimbus
 
 V=0.1.5                                           # the release, without the leading v
