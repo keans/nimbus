@@ -77,3 +77,24 @@ sends each request as a provider message, an envelope
 package in this repository wraps it (`NimbusAPI`: `NimbusClient`,
 `ProviderMessageTransport`), so the app calls `client.status(since:)` and
 `client.setExitNode(_:)`.
+
+### Packet tunnel provider
+
+macOS and iOS apps run the core in a Network Extension ([ADR-0047](adr/0047-network-extension.md)). The app's repository adds this repository's Swift package (`Package.swift`), at a released version (`.package(url: "https://github.com/keans/nimbus", exact: "0.1.0")`), whose tag points at the release's XCFramework, or as a local checkout after `make apple-lib` ([ADR-0059](adr/0059-releases-and-packages.md)). It keeps the extension target, which forwards to `NimbusTunnel`:
+
+```swift
+import NetworkExtension
+import NimbusAPI
+import NimbusTunnelKit
+
+final class PacketTunnelProvider: NEPacketTunnelProvider {
+    private lazy var tunnel = NimbusTunnel(provider: self)
+    nonisolated(nonsending) override func startTunnel(options: [String: NSObject]?) async throws {
+        try await tunnel.start(options: StartOptions(providerOptions: options))
+    }
+    override func stopTunnel(with reason: NEProviderStopReason) async { await tunnel.stop() }
+    override func handleAppMessage(_ data: Data) async -> Data? { await tunnel.handleAppMessage(data) }
+}
+```
+
+The app starts the tunnel with `startVPNTunnel(options: StartOptions(joinCode: …).providerOptions)` the first time; a failed start comes back as a `TunnelError`, with `.notJoined` when a join code is needed ([ADR-0048](adr/0048-typed-tunnel-start.md)), and `.forgetFailed` when the state of a network in `StartOptions.forget` could not be deleted. The extension answers app messages that are not UTF-8 with a 400 and waits at most 10 seconds for the system to apply network settings ([ADR-0060](adr/0060-robust-tunnel-provider.md)). It talks to it with `NimbusClient(transport: ProviderMessageTransport(session:))` from `NimbusAPI`. In the extension, a node can use an exit node but not be one or route subnets. An app can keep several joined networks and switch between them with `StartOptions.network`, one at a time ([ADR-0050](adr/0050-several-networks-in-one-extension.md)). For troubleshooting ([ADR-0054](adr/0054-troubleshooting-in-the-apps.md)), `NimbusTunnel` writes the core's log to a `LogFile` the app can read, `StartOptions.debug` turns on debug logging, and `NimbusDoctor` runs the checks of `nimbus doctor` in the app.

@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin && cgo
 
 package main
 
@@ -22,7 +22,10 @@ func TestRunDoctor(t *testing.T) {
 
 	// Nothing listens: the TCP check fails, and the agent's status from
 	// the request is checked.
-	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
 	addr := ln.Addr().String()
 	ln.Close()
 	req, _ := json.Marshal(map[string]any{

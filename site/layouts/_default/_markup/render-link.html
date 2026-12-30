@@ -14,20 +14,10 @@
     {{- $url = printf "/adr/%s/" (strings.TrimSuffix ".md" $base) -}}
   {{- else if and (eq $base "README.md") (or (strings.Contains $dest "adr") (eq .Page.Section "adr")) -}}
     {{- $url = "/adr/" -}}
-  {{- else if eq $base "architecture.md" -}}
-    {{- $url = "/architecture/" -}}
-  {{- else if eq $base "quickstart.md" -}}
-    {{- $url = "/quickstart/" -}}
-  {{- else if eq $base "about.md" -}}
-    {{- $url = "/about/" -}}
-  {{- else if eq $base "background.md" -}}
-    {{- $url = "/background/" -}}
-  {{- else if eq $base "availability.md" -}}
-    {{- $url = "/availability/" -}}
-  {{- else if eq $base "api.md" -}}
-    {{- $url = "/api/" -}}
-  {{- else if eq $base "testing.md" -}}
-    {{- $url = "/testing/" -}}
+  {{- else if in (slice "about.md" "installation.md" "quickstart.md" "background.md" "commands.md" "operations.md" "architecture.md" "availability.md" "api.md" "development.md" "testing.md" "CHANGELOG.md") $base -}}
+    {{- $url = printf "/%s/" (lower (strings.TrimSuffix ".md" $base)) -}}
+  {{- else if eq $base "LICENCE" -}}
+    {{- $url = "/license/" -}}
   {{- else if eq $base "nimbus.example.yaml" -}}
     {{- $url = "/configuration/" -}}
   {{- else if eq $base "acl.example.yaml" -}}

@@ -45,8 +45,8 @@ disableKinds = ["taxonomy", "term", "rss", "sitemap"]
   [[module.mounts]]
     source = "../docs"
     target = "assets/repo/docs"
-    files = ["about.md", "background.md", "quickstart.md", "architecture.md", "availability.md", "api.md", "testing.md", "nimbus.example.yaml", "acl.example.yaml"]
+    files = ["installation.md", "commands.md", "operations.md", "development.md", "about.md", "background.md", "quickstart.md", "architecture.md", "availability.md", "api.md", "testing.md", "nimbus.example.yaml", "acl.example.yaml"]
   [[module.mounts]]
     source = ".."
     target = "assets/repo/root"
-    files = ["/README.md"]
+    files = ["/README.md", "/CHANGELOG.md", "/LICENCE"]
