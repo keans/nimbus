@@ -127,10 +127,11 @@ func TestExampleConfigIsValid(t *testing.T) {
 	}
 }
 
-// Every command but version reads a config section, and only a known one.
+// Every command but version reads a config section, and only a known one,
+// and so is in its help group (ADR-0076).
 func TestCommandsHaveConfigSection(t *testing.T) {
 	var c CLI
-	k, err := kong.New(&c, Vars())
+	k, err := kong.New(&c, Vars(), HelpGroups())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,6 +140,8 @@ func TestCommandsHaveConfigSection(t *testing.T) {
 		case cmd.Name == "version":
 		case sec != "server" && sec != "agent":
 			t.Errorf("command %s: config section %q, want server or agent", cmd.Name, sec)
+		case cmd.Group == nil:
+			t.Errorf("command %s: no help group", cmd.Name)
 		}
 	}
 }

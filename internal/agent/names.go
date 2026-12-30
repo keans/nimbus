@@ -14,8 +14,9 @@ import (
 
 // Name resolution (ADR-0031): the agent answers DNS queries for
 // <hostname>.<domain> and reverse lookups of overlay addresses (ADR-0034)
-// on its overlay address, and points the system's resolver at itself for
-// those names. Where the system has no split DNS, the names go into a
+// on its overlay address, or in a Network Extension on an address inside
+// the tunnel (ADR-0075), and points the system's resolver there for those
+// names. Where the system has no split DNS, the names go into a
 // block of the hosts file instead. Other names go through the exit node
 // (ADR-0034): a node using one forwards them to the exit node's agent, and
 // captures the system's queries where it can; an approved exit node
@@ -92,14 +93,15 @@ func (a *Agent) startNames(ctx context.Context, domain string, all bool) {
 	a.domain, a.dnsAll = domain, all
 	reg := a.registration()
 	if a.dnsSrv == nil {
-		a.dnsSrv = dns.NewServer(a.log)
-		if _, err := a.dnsSrv.Serve(ctx, netip.AddrPortFrom(reg.OverlayIP, 53)); err != nil {
+		srv := dns.NewServer(a.log)
+		addr, err := a.serveDNS(ctx, srv, reg.OverlayIP, reg.Prefix)
+		if err != nil {
 			a.log.Warn("DNS server cannot start, names resolve through the hosts file only", "err", err)
-			a.dnsSrv = nil
 			a.hostsMode = true
 			a.setDNSState("hosts file")
 			return
 		}
+		a.dnsSrv, a.dnsAddr = srv, addr
 	}
 	var zones []string
 	for _, p := range []netip.Prefix{reg.Prefix, reg.Prefix6} {
@@ -107,7 +109,7 @@ func (a *Agent) startNames(ctx context.Context, domain string, all bool) {
 			zones = append(zones, dns.ReverseZones(p)...)
 		}
 	}
-	method, undo, err := a.host().SetDNS(a.dev.Name(), reg.OverlayIP, domain, zones, all)
+	method, undo, err := a.host().SetDNS(a.dev.Name(), a.dnsAddr, domain, zones, all)
 	switch {
 	case errors.Is(err, netcfg.ErrNoSplitDNS):
 		a.hostsMode = true
@@ -123,6 +125,17 @@ func (a *Agent) startNames(ctx context.Context, domain string, all bool) {
 	a.log.Info("node names resolve", "domain", domain, "via", a.dnsState())
 }
 
+// serveDNS starts srv where the system can reach it: on the overlay
+// address, or where the host has it answer inside the tunnel (ADR-0075).
+// It returns the address the system's resolver must use.
+func (a *Agent) serveDNS(ctx context.Context, srv *dns.Server, overlay netip.Addr, prefix netip.Prefix) (netip.Addr, error) {
+	if t, ok := a.host().(TunnelDNS); ok {
+		return t.ServeDNS(ctx, srv, prefix)
+	}
+	_, err := srv.Serve(ctx, netip.AddrPortFrom(overlay, 53))
+	return overlay, err
+}
+
 // keepDNS takes the system's resolver over again if something, such as a
 // DHCP renewal or a new primary service, rewrote it while every name goes
 // through the exit node (ADR-0064).
@@ -132,7 +145,7 @@ func (a *Agent) keepDNS() {
 	if !a.dnsAll || a.dnsUndo == nil {
 		return
 	}
-	retaken, err := a.host().KeepDNS(a.registration().OverlayIP, a.domain)
+	retaken, err := a.host().KeepDNS(a.dnsAddr, a.domain)
 	msg := ""
 	if err != nil {
 		msg = err.Error()

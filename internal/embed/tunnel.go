@@ -110,6 +110,7 @@ func Start(opts Options, fd int, apply func(Settings) error, log *slog.Logger) (
 }
 
 func start(opts Options, host *Host, log *slog.Logger) (*Tunnel, error) {
+	host.log = log
 	cfg, err := Config(opts, host, log)
 	if err != nil {
 		return nil, err

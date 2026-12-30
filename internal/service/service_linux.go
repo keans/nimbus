@@ -51,6 +51,9 @@ func Uninstall(u Unit) error {
 // StartHint tells the user how to start the installed service again.
 func StartHint(u Unit) string { return "sudo systemctl start " + u.Name }
 
+// StopHint tells the user how to stop the running service.
+func StopHint(u Unit) string { return "sudo systemctl stop " + u.Name }
+
 // LogHint tells the user where the service logs.
 func LogHint(u Unit) string { return "journalctl -u " + u.Name }
 

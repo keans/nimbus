@@ -227,6 +227,7 @@ type Agent struct {
 	fwdRoutes   []netip.Prefix
 	fwdErr      error
 	dnsSrv      *dns.Server
+	dnsAddr     netip.Addr // where the system sends queries to dnsSrv
 	dnsUndo     func() error
 	hostsMode   bool
 	dnsAll      bool // the system sends every name to the agent

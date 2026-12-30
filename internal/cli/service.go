@@ -55,12 +55,23 @@ func (c *ServiceInstallCmd) Run(g *Globals) error {
 		return err
 	}
 	if err := service.Install(service.Spec{Exe: exe, Args: []string{"up", "--state-dir", stateDir}}); err != nil {
-		return err
+		return &joinedError{err}
 	}
 	fmt.Printf("Joined as %s (%s). The agent runs as a service now and starts at boot.\nCheck it with 'sudo nimbus status'.\n",
 		safe(reg.Hostname), reg.OverlayIP)
 	return nil
 }
+
+// joinedError: the node joined, and is registered with its state saved,
+// but the service did not install. Running 'service install' again needs
+// no join code.
+type joinedError struct{ err error }
+
+func (e *joinedError) Error() string {
+	return "joined, but the service did not install: " + e.err.Error()
+}
+
+func (e *joinedError) Unwrap() error { return e.err }
 
 // ServiceUninstallCmd removes the service.
 type ServiceUninstallCmd struct{}

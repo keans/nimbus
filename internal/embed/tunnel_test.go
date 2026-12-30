@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
 	"golang.zx2c4.com/wireguard/tun"
 	"golang.zx2c4.com/wireguard/tun/tuntest"
 
@@ -53,7 +54,8 @@ func TestTunnel(t *testing.T) {
 
 	var applied []Settings
 	host := NewHost(-1, func(s Settings) error { applied = append(applied, s); return nil })
-	host.openTUN = func(int) (tun.Device, error) { return tuntest.NewChannelTUN().TUN(), nil }
+	var ch *tuntest.ChannelTUN
+	host.openTUN = func(int) (tun.Device, error) { ch = tuntest.NewChannelTUN(); return ch.TUN(), nil }
 	pc, _ := net.ListenPacket("udp4", "127.0.0.1:0")
 	port := pc.LocalAddr().(*net.UDPAddr).Port
 	pc.Close()
@@ -68,8 +70,37 @@ func TestTunnel(t *testing.T) {
 		cur.MTU != DefaultMTU {
 		t.Fatalf("settings: %+v", cur)
 	}
-	// The DNS server cannot bind the overlay address here, so no DNS
-	// settings; in the extension the address is on the utun.
+	// Names resolve inside the tunnel, at the network's first address
+	// (ADR-0075): the system sends queries there, and the answer comes
+	// back through the tunnel.
+	dnsIP := netip.MustParseAddr("100.80.0.1")
+	deadline := time.Now().Add(5 * time.Second)
+	for cur = host.Current(); !slices.Equal(cur.DNSServers, []netip.Addr{dnsIP}); cur = host.Current() {
+		if time.Now().After(deadline) {
+			t.Fatalf("no DNS settings: %+v", cur)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(cur.MatchDomains) == 0 || cur.MatchDomains[0] != "nimbus.internal" {
+		t.Fatalf("match domains: %v", cur.MatchDomains)
+	}
+	self := netip.AddrPortFrom(cur.Addresses[0].Addr(), 40000)
+	ch.Outbound <- udpPacket(nil, self, netip.AddrPortFrom(dnsIP, 53), query(t, "phone.nimbus.internal.", dnsmessage.TypeA))
+	select {
+	case reply := <-ch.Inbound:
+		var p dnsmessage.Parser
+		if len(reply) < 28 {
+			t.Fatalf("reply: % x", reply)
+		}
+		p.Start(reply[28:])
+		p.SkipAllQuestions()
+		a, err := p.Answer()
+		if r, ok := a.Body.(*dnsmessage.AResource); err != nil || !ok || netip.AddrFrom4(r.A) != self.Addr() {
+			t.Fatalf("answer: %v %v", a.Body, err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no DNS answer through the tunnel")
+	}
 
 	var resp Response
 	json.Unmarshal(tn.API([]byte(`{"method":"GET","path":"`+agent.PathVersion+`"}`)), &resp)
@@ -106,7 +137,7 @@ func TestTunnel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restart: %v", err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline = time.Now().Add(5 * time.Second)
 	for !slices.Contains(host.Current().Routes, netip.MustParsePrefix("0.0.0.0/0")) {
 		if time.Now().After(deadline) {
 			t.Fatalf("no blocking default route: %+v", host.Current())

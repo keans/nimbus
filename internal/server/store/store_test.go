@@ -235,3 +235,15 @@ func TestBackupInspectRaiseVersion(t *testing.T) {
 		t.Fatal("junk accepted")
 	}
 }
+
+func TestOpenLocked(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := Open(path); !errors.Is(err, ErrInUse) {
+		t.Fatalf("second open: %v, want ErrInUse", err)
+	}
+}

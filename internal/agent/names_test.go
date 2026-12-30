@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/netip"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/keans/nimbus/internal/dns"
 	"github.com/keans/nimbus/internal/proto"
 )
 
@@ -85,6 +87,38 @@ func (h *keepHost) KeepDNS(server netip.Addr, domain string) (bool, error) {
 	return h.err == nil, h.err
 }
 
+// tunnelDNSHost answers DNS inside the tunnel (ADR-0075).
+type tunnelDNSHost struct {
+	Host
+	prefix netip.Prefix
+}
+
+func (h *tunnelDNSHost) ServeDNS(_ context.Context, _ *dns.Server, prefix netip.Prefix) (netip.Addr, error) {
+	h.prefix = prefix
+	return netip.MustParseAddr("100.80.0.1"), nil
+}
+
+// A host that answers DNS inside the tunnel decides the server's address;
+// other hosts listen on the overlay address.
+func TestServeDNS(t *testing.T) {
+	a := namesAgent(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	prefix := netip.MustParsePrefix("100.80.0.0/16")
+	h := &tunnelDNSHost{}
+	a.cfg = Config{Host: h}
+	addr, err := a.serveDNS(ctx, dns.NewServer(slog.New(slog.DiscardHandler)), netip.MustParseAddr("100.80.0.7"), prefix)
+	if err != nil || addr != netip.MustParseAddr("100.80.0.1") || h.prefix != prefix {
+		t.Fatalf("in the tunnel: %v %v %v", addr, err, h.prefix)
+	}
+	a.cfg = Config{Host: &keepHost{}}
+	addr, err = a.serveDNS(ctx, dns.NewServer(slog.New(slog.DiscardHandler)), netip.MustParseAddr("127.0.0.1"), prefix)
+	// Without root, port 53 is refused: the reason for ADR-0075.
+	if addr != netip.MustParseAddr("127.0.0.1") || err != nil && !strings.Contains(err.Error(), "127.0.0.1:53") {
+		t.Fatalf("on the overlay address: %v %v", addr, err)
+	}
+}
+
 // The resolver is checked on every network check while every name goes
 // through the exit node, and only then (ADR-0064).
 func TestKeepDNS(t *testing.T) {
@@ -93,6 +127,7 @@ func TestKeepDNS(t *testing.T) {
 	a.cfg = Config{Host: h}
 	a.log = slog.New(slog.DiscardHandler)
 	a.domain = "nimbus.internal"
+	a.dnsAddr = a.registration().OverlayIP
 
 	a.keepDNS() // mesh names only
 	a.dnsAll = true

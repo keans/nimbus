@@ -23,7 +23,7 @@ type BackupCmd struct {
 	File        string `arg:"" type:"path" help:"Backup file to write (mode 0600). It holds the server's private keys: keep it as safe as the server."`
 	AdminSocket string `default:"${admin_socket}" env:"NIMBUS_ADMIN_SOCKET" type:"path" help:"Server admin socket; a running server writes the backup through it."`
 	DB          string `default:"${server_db}" env:"NIMBUS_DB" type:"path" help:"Server database, read directly when the server is not running."`
-	Force       bool   `env:"NIMBUS_FORCE" help:"Overwrite an existing backup file."`
+	Force       bool   `env:"NIMBUS_BACKUP_FORCE" help:"Overwrite an existing backup file."`
 	AuditLog    string `name:"audit-log" env:"NIMBUS_AUDIT_LOG" type:"path" help:"Audit log of the server; a backup read from the database file is recorded here, one through the server by the server. Default: audit.log next to --db; off for none."`
 }
 
@@ -87,10 +87,18 @@ func (c *BackupCmd) write(w io.Writer, direct *bool) (string, error) {
 		if !*direct {
 			return "", fmt.Errorf("neither the admin socket %s nor the database %s exists: run this on the server host, with --db or --config if needed", c.AdminSocket, c.DB)
 		}
-		return "", fmt.Errorf("%s: %w", c.DB, err)
+		return "", inUse(fmt.Errorf("%s: %w", c.DB, err))
 	}
 	*direct = true
 	return c.DB, nil
+}
+
+// inUse adds what to do to err if a server has the database open.
+func inUse(err error) error {
+	if errors.Is(err, store.ErrInUse) {
+		return fmt.Errorf("%w: stop the server first, or run this through its admin socket", err)
+	}
+	return err
 }
 
 // RestoreCmd replaces the server database with a backup (ADR-0039).
@@ -112,7 +120,7 @@ func (c *RestoreCmd) Run(*Globals) error {
 func (c *RestoreCmd) run(details map[string]any) error {
 	sum, err := store.Inspect(c.File)
 	if err != nil {
-		return err
+		return inUse(err)
 	}
 	cur, curErr := store.Inspect(c.DB)
 	switch {

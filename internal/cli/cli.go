@@ -59,11 +59,12 @@ func Vars() kong.Vars {
 }
 
 // CLI is the root command. A command's config tag names the section of
-// the --config file it reads (ADR-0023); without one it reads none.
+// the --config file it reads (ADR-0023); without one it reads none. It
+// also puts the command under the node or the server commands in the help
+// (ADR-0076).
 type CLI struct {
 	Globals
 
-	Server     ServerCmd     `cmd:"" config:"server" help:"Run the coordination server, or set it up as a service with 'server init'."`
 	Up         UpCmd         `cmd:"" config:"agent" help:"Join the mesh and run the node agent in the foreground (needs root)."`
 	Down       DownCmd       `cmd:"" config:"agent" help:"Stop the running agent (needs root)."`
 	Service    ServiceCmd    `cmd:"" config:"agent" help:"Install or remove the agent as a system service (needs root)."`
@@ -71,14 +72,32 @@ type CLI struct {
 	Doctor     DoctorCmd     `cmd:"" config:"agent" help:"Check this node for setup problems: TUN device, the way to the server (name, TCP, TLS pin, UDP), clock, agent, peers, names."`
 	Status     StatusCmd     `cmd:"" config:"agent" help:"Show the state of the local agent and its peers."`
 	ExitNode   ExitNodeCmd   `cmd:"" config:"agent" name:"exit-node" help:"List exit nodes, or send internet traffic through one (needs root)."`
+	RotateKey  RotateKeyCmd  `cmd:"" config:"agent" name:"rotate-key" help:"Move this node to a new WireGuard key; it keeps its id and address (needs root)."`
+	Server     ServerCmd     `cmd:"" config:"server" help:"Run the coordination server, or set it up as a service with 'server init'."`
 	Nodes      NodesCmd      `cmd:"" config:"server" help:"Administer registered nodes (on the server host or an admin node)."`
 	AuthKeys   AuthKeysCmd   `cmd:"" config:"server" name:"authkeys" help:"Create, list and revoke auth keys (on the server host or an admin node)."`
-	RotateKey  RotateKeyCmd  `cmd:"" config:"agent" name:"rotate-key" help:"Move this node to a new WireGuard key; it keeps its id and address (needs root)."`
 	ACL        ACLCmd        `cmd:"" config:"server" name:"acl" help:"Show, set or test the access rules (on the server host or an admin node)."`
 	Backup     BackupCmd     `cmd:"" config:"server" help:"Copy the server database, with its keys, to a file (on the server host, also while it runs)."`
 	Restore    RestoreCmd    `cmd:"" config:"server" help:"Replace the server database with a backup (on the server host, with the server stopped)."`
 	ServerKeys ServerKeysCmd `cmd:"" config:"server" name:"server-keys" help:"Show or rotate the server's keys (on the server host or an admin node)."`
 	Version    VersionCmd    `cmd:"" help:"Print the version."`
+}
+
+// helpGroups are the help groups of the config sections (ADR-0076).
+var helpGroups = map[string]*kong.Group{
+	"agent":  {Key: "node", Title: "Node commands (on a machine in the mesh):"},
+	"server": {Key: "server", Title: "Server commands (on the server host, the admin ones also on an admin node):"},
+}
+
+// HelpGroups, for kong.New, lists each command of CLI in the help group of
+// its config section (ADR-0076).
+func HelpGroups() kong.Option {
+	return kong.PostBuild(func(k *kong.Kong) error {
+		for _, cmd := range k.Model.Children {
+			cmd.Group = helpGroups[cmd.Tag.Get("config")]
+		}
+		return nil
+	})
 }
 
 // Globals are flags shared by every command.

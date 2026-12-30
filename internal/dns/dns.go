@@ -378,18 +378,25 @@ func (s *Server) serveUDP(ctx context.Context, pc *net.UDPConn) {
 		// Each in its own goroutine: a forwarded query waits for the
 		// upstream.
 		go func() {
-			out := s.Answer(ctx, buf[:n])
-			if out == nil {
-				return
+			if out := s.AnswerUDP(ctx, buf[:n]); out != nil {
+				pc.WriteToUDPAddrPort(out, from)
 			}
-			// Forwarded answers come sized for the client's EDNS buffer;
-			// beyond the safe size the client asks again over TCP.
-			if len(out) > 1232 {
-				out = truncate(out)
-			}
-			pc.WriteToUDPAddrPort(out, from)
 		}()
 	}
+}
+
+// MaxUDP is the largest answer sent over UDP.
+const MaxUDP = 1232
+
+// AnswerUDP is Answer for a query that came over UDP. Forwarded answers
+// come sized for the client's EDNS buffer; beyond MaxUDP, the safe size,
+// the answer is truncated and the client asks again over TCP.
+func (s *Server) AnswerUDP(ctx context.Context, query []byte) []byte {
+	out := s.Answer(ctx, query)
+	if len(out) > MaxUDP {
+		out = truncate(out)
+	}
+	return out
 }
 
 // truncate turns a response into an empty one with the TC bit, telling

@@ -84,6 +84,9 @@ type Store struct{ db *bolt.DB }
 // Open opens (creating if needed) the database at path.
 func Open(path string) (*Store, error) {
 	db, err := bolt.Open(path, 0o600, &bolt.Options{Timeout: 2 * time.Second})
+	if errors.Is(err, bolt.ErrTimeout) {
+		return nil, fmt.Errorf("open store %s: %w", path, ErrInUse)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("open store %s: %w", path, err)
 	}
@@ -452,9 +455,9 @@ func (s *Store) Backup(w io.Writer) (int64, error) {
 	return n, err
 }
 
-// ErrInUse: another process, normally the running server, has the
-// database open.
-var ErrInUse = errors.New("the database is in use: stop the server first, or run this through its admin socket")
+// ErrInUse: another process, normally the running server, holds the lock
+// on the database. Callers say what to do about it.
+var ErrInUse = errors.New("another process has the database open")
 
 // Summary describes a database file, for checking a backup.
 type Summary struct {

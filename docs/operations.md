@@ -29,6 +29,22 @@
 - **Proxies.** `X-Forwarded-For` is honoured only from explicitly trusted proxies ([ADR-0016](adr/0016-trusted-proxies.md)).
 - **Local files.** Private keys, auth-key and join-code files must have mode 0600, or Nimbus refuses them. The status and admin sockets are created with mode 0600, so only root can run `nimbus down`. The optional `--status-group` socket is read-only, except that members of `--operator-group` may choose the exit node there ([ADR-0046](adr/0046-local-api.md)). `nimbus service install` refuses a binary that a non-root user could replace ([ADR-0021](adr/0021-agent-lifecycle.md)). On Linux, `nimbus server init` runs the server as its own user, with only the right to bind ports below 1024 and its files outside the agent's state directory ([ADR-0058](adr/0058-server-as-its-own-user.md)).
 
+## Logs
+
+The agent and the server log to stderr. Where that goes depends on how they run:
+
+| Runs as | Agent | Server |
+|---|---|---|
+| systemd (packages, `nimbus service install`, `nimbus server init`) | `journalctl -u nimbus -f` | `journalctl -u nimbus-server -f` |
+| launchd (`nimbus service install`, `nimbus server init`) | `sudo tail -f /var/log/nimbus.log` | `sudo tail -f /var/log/nimbus-server.log` |
+| Homebrew service | `tail -f "$(brew --prefix)/var/log/nimbus.log"` | |
+| In the foreground | the terminal | the terminal |
+
+- **Level and format.** `--log-level` (`debug`, `info`, `warn`, `error`; default `info`) and `--log-format` (`text`, `json`) are global flags, also set by `NIMBUS_LOG_LEVEL` and `NIMBUS_LOG_FORMAT` or `log-level` and `log-format` in the config file. For a systemd service, run `sudo systemctl edit nimbus`, add `Environment=NIMBUS_LOG_LEVEL=debug` under `[Service]`, then `sudo systemctl restart nimbus`. At `info`, the server leaves out endpoints and client addresses, except for refused and security-relevant requests ([ADR-0071](adr/0071-privacy-of-locations-and-lookups.md)).
+- **Audit log.** Admin actions on the server go to a separate file, `audit.log` next to the database by default (see [Security](#security)).
+- **Apps.** In the macOS and iOS apps, the core writes its log to the `LogFile` of `NimbusTunnel`, and `StartOptions.debug` turns on debug logging ([Apple integration](api.md#in-the-macos-and-ios-apps)).
+- **First checks.** `nimbus status` shows the node, its peers and warnings, and `nimbus doctor` checks the setup.
+
 ## Metrics
 
 Server and agent serve Prometheus metrics at `/metrics` on an address of their own, off by default ([ADR-0049](adr/0049-metrics.md)):

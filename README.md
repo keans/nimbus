@@ -31,7 +31,7 @@ sudo apt update && sudo apt install nimbus
 Or install a package from a release:
 
 ```sh
-V=0.1.0
+V=0.1.2
 ARCH=$(dpkg --print-architecture)   # amd64 or arm64
 curl -fLO "https://github.com/keans/nimbus/releases/download/v${V}/nimbus_${V}_${ARCH}.deb"
 sudo apt install "./nimbus_${V}_${ARCH}.deb"
@@ -40,7 +40,7 @@ sudo apt install "./nimbus_${V}_${ARCH}.deb"
 ### Fedora, RHEL and other rpm-based systems
 
 ```sh
-V=0.1.0
+V=0.1.2
 ARCH=$(uname -m)                    # x86_64 or aarch64
 curl -fLO "https://github.com/keans/nimbus/releases/download/v${V}/nimbus-${V}-1.${ARCH}.rpm"
 sudo dnf install "./nimbus-${V}-1.${ARCH}.rpm"
@@ -67,11 +67,14 @@ Check any install with `nimbus version`, then follow the quick start below. [Ins
 
 Install Nimbus on the server and each node. By default, the server needs TCP port 8443 and UDP port 3478 reachable from the nodes.
 
-On the server, start the setup wizard and copy the first single-use join code.
+On the server, start the setup wizard, then create a single-use join code.
 
 ```sh
 sudo nimbus server init
+nimbus authkeys create
 ```
+
+Run `server init` only once. The installed service starts automatically at boot. If you used `--no-service`, start the server each time with `nimbus server run --config /etc/nimbus/server.yaml`.
 
 On the first node, replace `<join-code>` with that code.
 

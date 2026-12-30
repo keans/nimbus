@@ -10,7 +10,7 @@ import (
 // KeygenCmd creates the node key.
 type KeygenCmd struct {
 	StateDir string `default:"${state_dir}" env:"NIMBUS_STATE_DIR" type:"path" help:"Directory to write private.key to."`
-	Force    bool   `env:"NIMBUS_FORCE" help:"Overwrite an existing key (the node gets a new identity)."`
+	Force    bool   `env:"NIMBUS_KEYGEN_FORCE" help:"Overwrite an existing key (the node gets a new identity)."`
 }
 
 // Run writes the key and prints the public key.

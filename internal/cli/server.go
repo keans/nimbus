@@ -26,6 +26,7 @@ import (
 	"github.com/keans/nimbus/internal/proto"
 	"github.com/keans/nimbus/internal/server"
 	"github.com/keans/nimbus/internal/server/store"
+	"github.com/keans/nimbus/internal/service"
 	"github.com/keans/nimbus/internal/stun"
 	"github.com/keans/nimbus/internal/unixsock"
 )
@@ -33,7 +34,7 @@ import (
 // ServerCmd runs, sets up or removes the coordination server.
 type ServerCmd struct {
 	Serve     ServerRunCmd       `cmd:"" name:"run" default:"withargs" help:"Run the coordination server in the foreground (the default)."`
-	Init      ServerInitCmd      `cmd:"" help:"Set the server up in one step: write a config file, install and start it as a service, print the first join code (ADR-0040)."`
+	Init      ServerInitCmd      `cmd:"" aliases:"install" help:"Set the server up in one step: write a config file, install and start it as a service, print the first join code (ADR-0040)."`
 	Uninstall ServerUninstallCmd `cmd:"" help:"Stop the server service and remove it; the database and config file stay."`
 }
 
@@ -63,14 +64,14 @@ type serverFlags struct {
 	MaxConns      int           `default:"4096" env:"NIMBUS_MAX_CONNS" help:"Maximum concurrent client connections."`
 	MaxConnsPerIP int           `name:"max-conns-per-ip" default:"256" env:"NIMBUS_MAX_CONNS_PER_IP" help:"Maximum concurrent connections from one address, so one client cannot take all of --max-conns; --trusted-proxy addresses are exempt. Each node needs a few: raise it when many nodes share one NAT address. 0: no limit."`
 	RelayMbps     int           `name:"relay-mbps" env:"NIMBUS_RELAY_MBPS" help:"Megabits a second each node may send through the relay; more is dropped. Default 0: no limit."`
-	InsecureHTTP  bool          `env:"NIMBUS_INSECURE_HTTP" help:"Serve plain HTTP without TLS. Credentials travel unencrypted: test setups only, or behind a TLS-terminating proxy on localhost."`
-	AdminSocket   string        `default:"${admin_socket}" env:"NIMBUS_ADMIN_SOCKET" type:"path" help:"Unix socket for 'nimbus nodes' (mode 0600). Empty disables it."`
+	InsecureHTTP  bool          `env:"NIMBUS_SERVER_INSECURE_HTTP" help:"Serve plain HTTP without TLS. Credentials travel unencrypted: test setups only, or behind a TLS-terminating proxy on localhost."`
+	AdminSocket   string        `default:"${admin_socket}" env:"NIMBUS_ADMIN_SOCKET" type:"path" help:"Unix socket for the admin commands (nodes, authkeys, acl, server-keys, backup; mode 0600). Empty disables it."`
 	EndpointAllow []string      `env:"NIMBUS_ENDPOINT_ALLOW" sep:"," help:"CIDR(s) nodes may advertise as endpoint besides the address they connect from, e.g. when they reach the server through NAT. Repeat or comma-separate."`
 	TrustedProxy  []string      `env:"NIMBUS_TRUSTED_PROXIES" sep:"," help:"CIDR(s) of reverse proxies whose X-Forwarded-For header is trusted. Repeat or comma-separate."`
 	Downloads     string        `env:"NIMBUS_DOWNLOADS" type:"existingdir" help:"Directory of nimbus binaries named nimbus-<os>-<arch> (e.g. from 'make dist') for the install script to offer, besides this server's own binary for its platform."`
 	NoDownloads   bool          `name:"no-downloads" env:"NIMBUS_NO_DOWNLOADS" help:"Serve no install script and no binaries."`
 	AuditLog      string        `name:"audit-log" env:"NIMBUS_AUDIT_LOG" type:"path" help:"Append every admin action to this file, one JSON object per line, apart from the operational log (mode 0600). Default: audit.log next to --db; off for none."`
-	MetricsListen string        `name:"metrics-listen" env:"NIMBUS_METRICS_LISTEN" help:"Serve Prometheus metrics at http://<address>/metrics, e.g. 127.0.0.1:9101. Plain HTTP without authentication: use a loopback or private address, never the public one. Empty (the default): off."`
+	MetricsListen string        `name:"metrics-listen" env:"NIMBUS_SERVER_METRICS_LISTEN" help:"Serve Prometheus metrics at http://<address>/metrics, e.g. 127.0.0.1:9101. Plain HTTP without authentication: use a loopback or private address, never the public one. Empty (the default): off."`
 }
 
 // parsedFlags are the server flags that need parsing.
@@ -127,6 +128,11 @@ func (c *ServerRunCmd) Run(g *Globals) error {
 		return err
 	}
 	st, err := store.Open(c.DB)
+	if errors.Is(err, store.ErrInUse) {
+		return fmt.Errorf("%w: most likely the %s service runs on it already. Restart it to apply a changed config, "+
+			"or stop it with '%s' to run the server here (log: %s)", err, service.Server.Name,
+			service.StopHint(service.Server), service.LogHint(service.Server))
+	}
 	if err != nil {
 		return err
 	}

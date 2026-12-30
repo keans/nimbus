@@ -8,13 +8,23 @@ This guide sets up a coordination server and joins nodes to it. You need Linux o
 sudo nimbus server init
 ```
 
-It asks for the URL nodes use to reach the server, suggesting this host's address. It writes `/etc/nimbus/server.yaml`, and installs and starts the `nimbus-server` service (systemd or launchd). It checks that the server answers on TCP 8443 and UDP 3478, and says how to open them in ufw or firewalld, or what to forward if the URL is a router's address. Finally it prints the first join code, so you can go on with step 3. Give it the flags of `nimbus server run` to change the defaults, such as `--url=https://coord.example.com:8443`, `--cidr6=fd7a:1b2c:3d4e::/64` or `--acme-domain=coord.example.com`. Use `--no-service` in a container to only write the config file. To run the server in the foreground instead, use `nimbus server --url=https://coord.example.com:8443`.
+It asks for the URL nodes use to reach the server, suggesting this host's DNS name if it has one that resolves to its address, or else the address ([ADR-0074](adr/0074-server-url-with-a-name.md)). It writes `/etc/nimbus/server.yaml`, and installs and starts the `nimbus-server` service (systemd or launchd). It checks that the server answers on TCP 8443 and UDP 3478, and says how to open them in ufw or firewalld, or what to forward if the URL is a router's address. It creates no join code; step 2 does ([ADR-0078](adr/0078-server-init-makes-no-join-code.md)). Give it the flags of `nimbus server run` to change the defaults, such as `--url=https://coord.example.com:8443`, `--cidr6=fd7a:1b2c:3d4e::/64` or `--acme-domain=coord.example.com`. Run `server init` only once. The installed service starts automatically at boot.
+
+**The server host as a node.** The server only coordinates: it has no address in the mesh and is not listed among the nodes. To reach the host through the mesh, or to use it as exit node, `server init` asks whether to join it too, or takes `--join-self` (with `--join-self-exit` it is also offered and approved as exit node). It then installs the agent as the `nimbus` service next to `nimbus-server`, as `sudo nimbus service install` would ([ADR-0077](adr/0077-server-host-joins-the-mesh.md)).
+
+**Manual starts.** If you used `sudo nimbus server init --no-service`, for example in a container, run this command on the first and all subsequent starts to reuse the saved configuration:
+
+```sh
+nimbus server run --config /etc/nimbus/server.yaml
+```
+
+This runs the server in the foreground. Leave it running and use another terminal for step 2.
 
 The server creates a self-signed certificate on first start and keeps it. Nodes trust it through the fingerprint in their join code, so no CA is needed ([ADR-0020](adr/0020-join-codes-and-automatic-tls.md)). For a public certificate use `--acme-domain=coord.example.com` (Let's Encrypt; port 443 must reach the server) or `--tls-cert`/`--tls-key`.
 
 To change a setting later, edit `/etc/nimbus/server.yaml` and restart the service (`sudo systemctl restart nimbus-server`, or `sudo launchctl kickstart -k system/com.github.keans.nimbus-server` on macOS). `sudo nimbus server uninstall` removes the service and keeps the database and the file.
 
-**2. Create more join codes** on the same host. Each contains the server URL, the certificate fingerprint and a new auth key, and is printed only once ([ADR-0017](adr/0017-managed-auth-keys.md)):
+**2. Create a join code** on the same host for each machine, or one reusable code for several. Each contains the server URL, the certificate fingerprint and a new auth key, and is printed only once ([ADR-0017](adr/0017-managed-auth-keys.md)):
 
 ```sh
 nimbus authkeys create                          # single-use, valid for 24h

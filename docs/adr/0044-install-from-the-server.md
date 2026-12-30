@@ -1,6 +1,6 @@
 # 0044. Install from the coordination server
 
-- Status: accepted
+- Status: accepted, amended by [0078](0078-server-init-makes-no-join-code.md)
 - Date: 2026-12-30
 
 ## Context

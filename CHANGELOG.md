@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.1.3 — 2026-12-30
+
+### Breaking changes
+
+- Environment variables no longer mean different things for different commands ([ADR-0076](docs/adr/0076-cli-consistency.md)): `NIMBUS_FORCE` is now `NIMBUS_KEYGEN_FORCE`, `NIMBUS_BACKUP_FORCE` or `NIMBUS_SERVER_INIT_FORCE`, and the server reads `NIMBUS_SERVER_METRICS_LISTEN` and `NIMBUS_SERVER_INSECURE_HTTP`. Flags and config keys are unchanged.
+
+### Added
+
+- `nimbus server init --join-self` (or `--join-self-exit`) also joins the server host to the mesh; on a terminal it asks ([ADR-0077](docs/adr/0077-server-host-joins-the-mesh.md)).
+- `nimbus server install` as another name for `server init`.
+
+### Changed
+
+- `nimbus --help` groups the node and the server commands.
+- `nimbus server init` suggests the host's DNS name instead of its address for the server URL ([ADR-0074](docs/adr/0074-server-url-with-a-name.md)).
+- `nimbus server init` no longer creates a join code: create one with `nimbus authkeys create` when a machine joins ([ADR-0078](docs/adr/0078-server-init-makes-no-join-code.md)).
+- `nimbus server run` explains a database in use by the running service instead of failing with `timeout`.
+
+### Fixed
+
+- The macOS and iOS apps resolve the names of other devices, with DNS answered inside the tunnel over UDP and TCP ([ADR-0075](docs/adr/0075-dns-inside-the-extension-tunnel.md)).
+
+### Documentation
+
+- Where to find the [logs](docs/operations.md#logs).
+
+## 0.1.2 — 2026-12-30
+
+### Added
+
+- An apt repository for Debian and Ubuntu on GitHub Pages, signed with its own key and updated after each release, so `apt upgrade` finds new versions ([ADR-0073](docs/adr/0073-apt-repository.md)).
+
+### Fixed
+
+- The macOS app's tunnel failed to start with `failed to set MTU … operation not permitted`.
+
+### Documentation
+
+- How to install from the apt repository, and how to set up its signing key for releases.
+- How to install a release's `.deb` or `.rpm` package by hand.
+
 ## 0.1.1 — 2026-12-30
 
 ### Documentation

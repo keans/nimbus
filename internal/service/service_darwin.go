@@ -44,6 +44,9 @@ func Uninstall(u Unit) error {
 // StartHint tells the user how to start the installed service again.
 func StartHint(u Unit) string { return "sudo launchctl kickstart system/" + Label(u) }
 
+// StopHint tells the user how to stop the running service.
+func StopHint(u Unit) string { return "sudo launchctl kill TERM system/" + Label(u) }
+
 // LogHint tells the user where the service logs.
 func LogHint(u Unit) string { return u.Log }
 

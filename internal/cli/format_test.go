@@ -155,18 +155,38 @@ func TestPrintChecks(t *testing.T) {
 	}
 }
 
-// serveSocket answers every request on a new unix socket at path with
-// the request's path as JSON, and returns a function reporting how many
-// requests it has served.
-func serveSocket(t *testing.T, path string) func() int {
+// serveUnix serves h on a new unix socket at path until the test ends.
+func serveUnix(t *testing.T, path string, h http.Handler) {
 	t.Helper()
 	l, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	srv := &http.Server{Handler: h}
+	go srv.Serve(l)
+	t.Cleanup(func() { srv.Close() })
+}
+
+// shortTempDir is a temporary directory with a path short enough for unix
+// sockets, which t.TempDir is not on macOS.
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "nb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+// serveSocket answers every request on a new unix socket at path with
+// the request's path as JSON, and returns a function reporting how many
+// requests it has served.
+func serveSocket(t *testing.T, path string) func() int {
+	t.Helper()
 	var mu sync.Mutex
 	seen := 0
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	serveUnix(t, path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		seen++
 		mu.Unlock()
@@ -176,9 +196,7 @@ func serveSocket(t *testing.T, path string) func() int {
 			return
 		}
 		json.NewEncoder(w).Encode(map[string]string{"path": r.URL.Path})
-	})}
-	go srv.Serve(l)
-	t.Cleanup(func() { srv.Close() })
+	}))
 	return func() int {
 		mu.Lock()
 		defer mu.Unlock()
@@ -187,12 +205,7 @@ func serveSocket(t *testing.T, path string) func() int {
 }
 
 func TestAdminCallRouting(t *testing.T) {
-	// Unix socket paths are short on macOS; t.TempDir is too long.
-	dir, err := os.MkdirTemp("", "nb")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	dir := shortTempDir(t)
 	adminSock := filepath.Join(dir, "admin.sock")
 	f := adminFlags{AdminSocket: adminSock, StateDir: dir}
 

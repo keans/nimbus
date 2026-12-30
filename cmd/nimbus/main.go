@@ -28,6 +28,7 @@ func main() {
 		kong.UsageOnError(),
 		kong.ConfigureHelp(kong.HelpOptions{Compact: true}),
 		cli.Vars(),
+		cli.HelpGroups(),
 	)...)
 	ctx.FatalIfErrorf(ctx.Run(&c.Globals))
 }

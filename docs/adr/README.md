@@ -77,3 +77,8 @@ The process is defined in [0001](0001-record-architecture-decisions.md). New ADR
 | [0071](0071-privacy-of-locations-and-lookups.md) | Privacy of node locations and DNS lookups | accepted |
 | [0072](0072-required-exit-dns.md) | Block off-tunnel DNS while an exit node is selected | accepted |
 | [0073](0073-apt-repository.md) | Apt repository on GitHub Pages | accepted |
+| [0074](0074-server-url-with-a-name.md) | Suggest a DNS name for the server URL | accepted |
+| [0075](0075-dns-inside-the-extension-tunnel.md) | DNS inside the extension's tunnel | accepted |
+| [0076](0076-cli-consistency.md) | One meaning per environment variable, and grouped help | accepted |
+| [0077](0077-server-host-joins-the-mesh.md) | The server host can join the mesh in server init | accepted |
+| [0078](0078-server-init-makes-no-join-code.md) | server init creates no join code | accepted |

@@ -1,10 +1,12 @@
 package agent
 
 import (
+	"context"
 	"net/netip"
 
 	"golang.zx2c4.com/wireguard/tun"
 
+	"github.com/keans/nimbus/internal/dns"
 	"github.com/keans/nimbus/internal/netcfg"
 )
 
@@ -35,6 +37,14 @@ type Host interface {
 	// still sends them there, and takes the resolver over again if
 	// something rewrote it; retaken reports that (ADR-0064).
 	KeepDNS(server netip.Addr, domain string) (retaken bool, err error)
+}
+
+// TunnelDNS is implemented by a host whose agent cannot listen on its
+// overlay address, such as a Network Extension (ADR-0075). ServeDNS has
+// srv answer the queries the system sends into the tunnel to an address
+// in prefix, until ctx is done, and returns that address.
+type TunnelDNS interface {
+	ServeDNS(ctx context.Context, srv *dns.Server, prefix netip.Prefix) (netip.Addr, error)
 }
 
 // RouteTable keeps the routes into the tunnel: tunnel, and with exit the

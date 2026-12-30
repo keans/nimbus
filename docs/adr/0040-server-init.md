@@ -1,6 +1,6 @@
 # 0040. One-step server setup
 
-- Status: accepted, amended by [0058](0058-server-as-its-own-user.md)
+- Status: accepted, amended by [0058](0058-server-as-its-own-user.md), [0078](0078-server-init-makes-no-join-code.md)
 - Date: 2026-12-30
 
 ## Context

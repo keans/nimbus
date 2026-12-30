@@ -7,7 +7,9 @@
 package embed
 
 import (
+	"context"
 	"errors"
+	"log/slog"
 	"net/netip"
 	"os"
 	"slices"
@@ -16,6 +18,7 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 
 	"github.com/keans/nimbus/internal/agent"
+	"github.com/keans/nimbus/internal/dns"
 )
 
 // Settings are the extension's network settings, which the Swift side
@@ -42,8 +45,11 @@ type Host struct {
 	// openTUN replaces the file descriptor in tests.
 	openTUN func(mtu int) (tun.Device, error)
 
+	log *slog.Logger // set by start; nil discards
+
 	mu  sync.Mutex
 	cur Settings
+	tun *dnsTUN // the open tunnel, which answers DNS (ADR-0075)
 }
 
 // NewHost returns a Host for the tunnel file descriptor fd that calls
@@ -52,26 +58,55 @@ func NewHost(fd int, apply func(Settings) error) *Host {
 	return &Host{fd: fd, apply: apply}
 }
 
-var _ agent.Host = (*Host)(nil)
+var (
+	_ agent.Host      = (*Host)(nil)
+	_ agent.TunnelDNS = (*Host)(nil)
+)
 
 // OpenTUN wraps the extension's tunnel.
 func (h *Host) OpenTUN(_ string, mtu int) (tun.Device, error) {
-	if h.openTUN != nil {
-		h.mu.Lock()
-		h.cur.MTU = mtu
-		h.mu.Unlock()
-		return h.openTUN(mtu)
-	}
-	if h.fd < 0 {
-		return nil, errors.New("no tunnel file descriptor")
-	}
 	h.mu.Lock()
 	h.cur.MTU = mtu
 	h.mu.Unlock()
-	// MTU 0: the sandboxed extension may not set it on the utun itself
-	// (SIOCSIFMTU fails with EPERM); the system sets it from the network
-	// settings, which carry h.cur.MTU.
-	return tun.CreateTUNFromFile(os.NewFile(uintptr(h.fd), "utun"), 0)
+	var dev tun.Device
+	var err error
+	switch {
+	case h.openTUN != nil:
+		dev, err = h.openTUN(mtu)
+	case h.fd < 0:
+		err = errors.New("no tunnel file descriptor")
+	default:
+		// MTU 0: the sandboxed extension may not set it on the utun
+		// itself (SIOCSIFMTU fails with EPERM); the system sets it from
+		// the network settings, which carry h.cur.MTU.
+		dev, err = tun.CreateTUNFromFile(os.NewFile(uintptr(h.fd), "utun"), 0)
+	}
+	if err != nil {
+		return nil, err
+	}
+	t := &dnsTUN{Device: dev, log: h.log}
+	h.mu.Lock()
+	h.tun = t
+	h.mu.Unlock()
+	return t, nil
+}
+
+// ServeDNS answers the queries the system sends to the overlay network's
+// DNS address inside the tunnel, since the extension may not listen on
+// port 53 (ADR-0075).
+func (h *Host) ServeDNS(ctx context.Context, srv *dns.Server, prefix netip.Prefix) (netip.Addr, error) {
+	addr, err := DNSAddr(prefix)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	h.mu.Lock()
+	t := h.tun
+	h.mu.Unlock()
+	if t == nil {
+		return netip.Addr{}, errors.New("no tunnel to answer DNS in")
+	}
+	t.serve(ctx, srv, addr)
+	return addr, nil
 }
 
 func (h *Host) update(f func(*Settings)) error {
