@@ -111,6 +111,9 @@ func Start(opts Options, fd int, apply func(Settings) error, log *slog.Logger) (
 
 func start(opts Options, host *Host, log *slog.Logger) (*Tunnel, error) {
 	host.log = log
+	host.mu.Lock()
+	host.stopping = false
+	host.mu.Unlock()
 	cfg, err := Config(opts, host, log)
 	if err != nil {
 		return nil, err
@@ -136,8 +139,12 @@ func start(opts Options, host *Host, log *slog.Logger) (*Tunnel, error) {
 	}
 }
 
-// Stop stops the agent and waits for it.
+// Stop stops the agent and waits for it. The extension is stopping, so
+// the network settings stay as they are: the system removes them.
 func (t *Tunnel) Stop() error {
+	t.Host.mu.Lock()
+	t.Host.stopping = true
+	t.Host.mu.Unlock()
 	t.cancel()
 	return <-t.done
 }

@@ -125,12 +125,14 @@ public final class NimbusTunnel: @unchecked Sendable {
 
     public func stop() async {
         logFile?.log("INFO", "extension stopping")
+        let started = Date()
         await withCheckedContinuation { cont in
             queue.async {
                 nimbus_stop()
                 cont.resume()
             }
         }
+        logFile?.log("INFO", String(format: "extension stopped after %.1f seconds", Date().timeIntervalSince(started)))
     }
 
     /// Serves an API request from the app (ADR-0046). It may wait, as a

@@ -50,6 +50,10 @@ type Host struct {
 	mu  sync.Mutex
 	cur Settings
 	tun *dnsTUN // the open tunnel, which answers DNS (ADR-0075)
+	// stopping: the extension is stopping. The system removes the
+	// tunnel's settings itself then, and does not answer new ones until a
+	// timeout, so the agent's cleanup changes nothing.
+	stopping bool
 }
 
 // NewHost returns a Host for the tunnel file descriptor fd that calls
@@ -112,6 +116,9 @@ func (h *Host) ServeDNS(ctx context.Context, srv *dns.Server, prefix netip.Prefi
 func (h *Host) update(f func(*Settings)) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.stopping {
+		return nil
+	}
 	next := h.cur
 	next.Addresses = slices.Clone(h.cur.Addresses)
 	next.Routes = slices.Clone(h.cur.Routes)
@@ -139,7 +146,8 @@ func (h *Host) Configure(_ string, addrs []netip.Prefix) error {
 	})
 }
 
-// Teardown removes everything: the extension is stopping.
+// Teardown removes everything: the agent is stopping. When the extension
+// stops too, the system does that itself.
 func (h *Host) Teardown(string, []netip.Prefix) error {
 	return h.update(func(s *Settings) { *s = Settings{MTU: s.MTU} })
 }
