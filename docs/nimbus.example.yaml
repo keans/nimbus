@@ -1,0 +1,59 @@
+# Example Nimbus config file (ADR-0023). Use it with:
+#   nimbus --config /etc/nimbus/nimbus.yaml <command>
+# or NIMBUS_CONFIG=/etc/nimbus/nimbus.yaml. Keys are the flag names. A
+# command-line flag or NIMBUS_* variable overrides the value here. Unknown
+# keys are errors. Secrets (join codes, auth keys) do not belong here: point
+# join-file or auth-key-file at a 0600 file instead.
+
+log-level: info        # debug, info, warn, error
+log-format: text       # text, json
+
+# Read by 'nimbus server' and the commands that administer it: nodes, authkeys,
+# acl, server-keys, backup and restore.
+server:
+  url: https://coord.example.com:8443
+  listen: ":8443"
+  cidr: 100.80.0.0/16
+  # cidr6: "fd7a:1b2c:3d4e::/64"   # optional IPv6 overlay; pick your own random ULA prefix
+  db: /var/lib/nimbus/server.db
+  admin-socket: /var/lib/nimbus/admin.sock   # "" turns it off
+  poll-timeout: 30s
+  offline-after: 90s
+  # remove-after: 720h                 # remove nodes offline for 30 days; they need a new join code
+  max-conns: 4096
+  max-conns-per-ip: 256  # per client address, trusted proxies exempt; raise it for many nodes behind one NAT; 0: no limit
+  # relay-mbps: 50       # megabits a second each node may send through the relay; default: no limit
+  stun-listen: ":3478"   # UDP; agents behind NAT discover their public endpoint here; "" turns it off
+  no-relay: false        # true: do not relay for nodes behind symmetric NAT (port as stun-listen)
+  dns-domain: nimbus.internal   # nodes resolve <hostname>.nimbus.internal; "" turns it off
+  # The install script offers this server's own binary; more platforms
+  # from a directory of nimbus-<os>-<arch> files ('make dist'):
+  # downloads: /usr/local/share/nimbus
+  no-downloads: false    # true: serve no install script and no binaries
+  # TLS: self-signed by default. Alternatively:
+  # acme-domain: [coord.example.com]
+  # acme-email: ops@example.com
+  # tls-cert: /etc/nimbus/cert.pem
+  # tls-key: /etc/nimbus/key.pem
+  endpoint-allow: []   # e.g. [192.168.1.0/24] when nodes reach the server through NAT
+  trusted-proxy: []
+  # metrics-listen: 127.0.0.1:9101   # Prometheus at /metrics; plain HTTP, never a public address (ADR-0049)
+  # audit-log: /var/log/nimbus/audit.log   # admin actions as JSON lines (ADR-0051); default audit.log next to db; off for none
+
+# Read by 'nimbus up', 'service', 'down', 'status', 'keygen', 'exit-node' and 'rotate-key'.
+agent:
+  state-dir: /var/lib/nimbus
+  # join-file: /etc/nimbus/join-code   # first join only; mode 0600
+  # hostname: laptop
+  # endpoint: 203.0.113.7:51820
+  listen-port: 51820
+  mtu: 1420
+  # status-group: staff                # 'nimbus status' and user interfaces without sudo (local API, read only)
+  # operator-group: admin              # members may also choose the exit node through the local API
+  # advertise-exit: true               # offer this node as exit node (Linux; needs 'nimbus nodes exit <node> on')
+  # advertise-routes: [192.168.1.0/24] # offer subnets (Linux; needs 'nimbus nodes routes <node> all')
+  # exit-node: homeserver              # send internet traffic through this exit node; off for none
+  # exit-dns-required: true            # block off-tunnel TCP/UDP 53 and 853 while an exit is selected
+  # exit-node-required: true           # block internet traffic while that exit node is unavailable
+  # dns: false                         # do not resolve node names
+  # metrics-listen: 127.0.0.1:9586     # Prometheus at /metrics, or the overlay address to scrape through the mesh; off to stop

@@ -1,0 +1,104 @@
+# A release (ADR-0059), started by hand from the default branch with the
+# version to tag. The first job builds the XCFramework, points
+# Package.swift at it as a release asset and pushes the tag, on a commit
+# of its own off the branch; the second builds, signs and publishes the
+# release from that tag and updates the Homebrew tap.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, e.g. v0.1.0
+        required: true
+
+permissions:
+  contents: read
+
+concurrency: release
+
+jobs:
+  tag:
+    runs-on: macos-15
+    permissions:
+      contents: write # push the tag
+    env:
+      V: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check the version
+        run: |
+          runtime_version=$(./scripts/version.sh --release "$V")
+          echo "RUNTIME_VERSION=$runtime_version" >> "$GITHUB_ENV"
+          if git rev-parse -q --verify "refs/tags/$V" >/dev/null; then echo "$V is already tagged"; exit 1; fi
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make check
+      - run: make apple-zip VERSION="$RUNTIME_VERSION"
+      - run: swift test
+      - name: Point Package.swift at the release asset and tag
+        run: |
+          sum=$(cat bin/NimbusCore.xcframework.zip.checksum)
+          sed -i '' -e "s/^let coreVersion = \".*\"/let coreVersion = \"$V\"/" \
+            -e "s/^let coreChecksum = \".*\"/let coreChecksum = \"$sum\"/" Package.swift
+          grep -q "coreChecksum = \"$sum\"" Package.swift
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Release $V"
+          git tag -a "$V" -m "Nimbus $V"
+          git push origin "refs/tags/$V"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core
+          path: bin/NimbusCore.xcframework.zip*
+          if-no-files-found: error
+
+  release:
+    needs: tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release
+      id-token: write # keyless signing with cosign
+    env:
+      V: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.version }}
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: sigstore/cosign-installer@v3
+      - uses: actions/download-artifact@v4
+        with:
+          name: core
+          path: bin
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check the signature
+        run: |
+          cosign verify-blob --bundle dist/SHA256SUMS.sigstore.json \
+            --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/\.github/workflows/release\.yml@" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com dist/SHA256SUMS
+      - name: Update the Homebrew tap
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          packaging/homebrew-formula.sh "$V" dist/SHA256SUMS > nimbus.rb
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/keans/homebrew-nimbus.git" tap
+          mkdir -p tap/Formula
+          cp nimbus.rb tap/Formula/nimbus.rb
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/nimbus.rb
+          git commit -m "nimbus $V"
+          git push

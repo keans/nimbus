@@ -1,0 +1,85 @@
+# Release builds (ADR-0059): run by .github/workflows/release.yml on a
+# tag. Try it locally with 'make release-snapshot'.
+version: 2
+
+project_name: nimbus
+
+snapshot:
+  version_template: '{{ if .Env.NIMBUS_VERSION }}{{ .Env.NIMBUS_VERSION }}{{ else }}0.1.0-dev{{ end }}'
+
+before:
+  hooks:
+    - go run ./internal/service/genunits bin/packaging
+
+builds:
+  - id: nimbus
+    main: ./cmd/nimbus
+    binary: nimbus
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w
+      - -X github.com/keans/nimbus/internal/version.Version={{ .Version }}
+      - -X github.com/keans/nimbus/internal/version.Commit={{ .ShortCommit }}
+      - -X github.com/keans/nimbus/internal/version.BuildDate={{ .Date }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  # nimbus_<version>_<os>_<arch>.tar.gz, for unpacking by hand.
+  - id: tarball
+    formats: [tar.gz]
+    files: [README.md, LICENCE, docs/nimbus.example.yaml]
+  # nimbus-<os>-<arch>, as 'nimbus server --downloads' serves them to the
+  # install script (ADR-0044).
+  - id: binary
+    formats: [binary]
+    name_template: "nimbus-{{ .Os }}-{{ .Arch }}"
+
+checksum:
+  name_template: SHA256SUMS
+  algorithm: sha256
+  extra_files:
+    - glob: ./bin/NimbusCore.xcframework.zip
+
+# Keyless: the signature binds SHA256SUMS to this repository's release
+# workflow through its GitHub OIDC identity (Sigstore).
+signs:
+  - cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args: [sign-blob, "--bundle=${signature}", "${artifact}", --yes]
+
+nfpms:
+  - id: packages
+    package_name: nimbus
+    file_name_template: "{{ .ConventionalFileName }}"
+    formats: [deb, rpm]
+    bindir: /usr/bin
+    vendor: Nimbus
+    homepage: https://github.com/keans/nimbus
+    maintainer: Nimbus maintainers
+    description: WireGuard mesh network with a coordination server.
+    license: MIT
+    dependencies: [iptables]
+    contents:
+      - src: bin/packaging/nimbus.service
+        dst: /usr/lib/systemd/system/nimbus.service
+      - src: docs/nimbus.example.yaml
+        dst: /usr/share/doc/nimbus/nimbus.example.yaml
+    scripts:
+      postinstall: packaging/postinstall.sh
+      preremove: packaging/preremove.sh
+      postremove: packaging/postremove.sh
+
+# The Homebrew formula is written by packaging/homebrew-formula.sh, not
+# here: goreleaser's casks cannot declare a launchd service.
+
+release:
+  github:
+    owner: keans
+    name: nimbus
+  extra_files:
+    - glob: ./bin/NimbusCore.xcframework.zip
+    - glob: ./bin/NimbusCore.xcframework.zip.checksum

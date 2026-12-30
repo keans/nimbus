@@ -1,0 +1,123 @@
+#!/bin/sh
+# Installs nimbus from {{.URL}} and joins this machine to its mesh
+# (ADR-0044). Served by the coordination server; 'nimbus authkeys create'
+# prints the command that runs it:
+#
+#   curl ... /install.sh | sudo sh -s -- [options] [nimbus flags]
+#
+# Options:
+#   --join=CODE       join code; without it and --join-file, the script asks
+#   --join-file=FILE  read the join code from FILE
+#   --bin-dir=DIR     where to install nimbus (default /usr/local/bin)
+#   --no-service      run 'nimbus up' in the foreground instead of
+#                     installing the service
+# Other flags go to 'nimbus service install' (or 'nimbus up'), for
+# example --hostname=web1 or --advertise-exit.
+set -eu
+
+# Everything runs from main, called on the last line, so a download cut
+# short runs nothing.
+main() {
+server={{quote .URL}}
+pin={{quote .Pin}}
+bin_dir=/usr/local/bin
+service=yes
+join=
+join_file=
+
+die() {
+	echo "nimbus install: $*" >&2
+	exit 1
+}
+
+n=$#
+while [ "$n" -gt 0 ]; do
+	arg=$1
+	shift
+	n=$((n - 1))
+	case $arg in
+	--join=*) join=${arg#--join=} ;;
+	--join-file=*) join_file=${arg#--join-file=} ;;
+	--bin-dir=*) bin_dir=${arg#--bin-dir=} ;;
+	--no-service) service=no ;;
+	*) set -- "$@" "$arg" ;;
+	esac
+done
+
+case $(uname -s) in
+Linux) os=linux ;;
+Darwin) os=darwin ;;
+*) die "unsupported system $(uname -s): nimbus runs on Linux and macOS" ;;
+esac
+case $(uname -m) in
+x86_64 | amd64) arch=amd64 ;;
+aarch64 | arm64) arch=arm64 ;;
+*) die "unsupported machine $(uname -m)" ;;
+esac
+
+case $os-$arch in
+{{- range .Platforms}}
+{{.Name}}) sum={{.Sum}} ;;
+{{- end}}
+*) die "the server offers no nimbus binary for $os-$arch (it offers: {{if .Offered}}{{.Offered}}{{else}}none{{end}}); see 'nimbus server --downloads'" ;;
+esac
+
+if [ "$service" = yes ] && [ "$(id -u)" != 0 ]; then
+	die "installing the service needs root: run it with 'sudo sh', or pass --no-service"
+fi
+command -v curl >/dev/null 2>&1 || die "curl is needed"
+
+umask 077
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 1' INT TERM
+
+if [ -n "$pin" ]; then
+	# The certificate is self-signed: curl checks its key against the pin.
+	fetch() { curl -fsS --proto '=https' -k --pinnedpubkey "$pin" "$@"; }
+else
+	fetch() { curl -fsS "$@"; }
+fi
+echo "downloading nimbus for $os-$arch from $server" >&2
+fetch -o "$tmp/nimbus" "$server/download/nimbus-$os-$arch" || die "download failed"
+if command -v sha256sum >/dev/null 2>&1; then
+	got=$(sha256sum "$tmp/nimbus" | cut -d ' ' -f 1)
+elif command -v shasum >/dev/null 2>&1; then
+	got=$(shasum -a 256 "$tmp/nimbus" | cut -d ' ' -f 1)
+else
+	die "sha256sum or shasum is needed to check the download"
+fi
+[ "$got" = "$sum" ] || die "checksum mismatch for the download: got $got, want $sum"
+
+if [ -z "$join_file" ]; then
+	join_file=$tmp/join
+	if [ -z "$join" ]; then
+		# Asked on the terminal, so the code shows neither in shell
+		# history nor in ps.
+		[ -r /dev/tty ] || die "no join code: pass --join-file=FILE"
+		printf 'Join code (from nimbus authkeys create): ' >/dev/tty
+		stty -echo </dev/tty 2>/dev/null || true
+		IFS= read -r join </dev/tty || true
+		stty echo </dev/tty 2>/dev/null || true
+		printf '\n' >/dev/tty
+		[ -n "$join" ] || die "no join code given"
+	fi
+	printf '%s\n' "$join" >"$join_file"
+fi
+
+mkdir -p "$bin_dir"
+umask 022
+rm -f "$bin_dir/nimbus.new"
+cp "$tmp/nimbus" "$bin_dir/nimbus.new"
+chmod 0755 "$bin_dir/nimbus.new"
+mv -f "$bin_dir/nimbus.new" "$bin_dir/nimbus"
+echo "installed $bin_dir/nimbus" >&2
+
+if [ "$service" = yes ]; then
+	"$bin_dir/nimbus" service install --join-file "$join_file" "$@"
+else
+	"$bin_dir/nimbus" up --join-file "$join_file" "$@"
+fi
+}
+
+main "$@"

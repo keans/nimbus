@@ -1,0 +1,1 @@
+{{- with resources.Get (.Get 0) }}{{ transform.Highlight .Content ($.Get 1) }}{{ else }}{{ errorf "repofile-code: %s is not mounted (site/hugo.toml)" ($.Get 0) }}{{ end -}}

@@ -1,0 +1,15 @@
+{{/* One page per docs/adr/NNNN-*.md, titled from its first heading. The
+     files themselves stay plain Markdown without front matter (ADR-0024). */}}
+{{ range resources.Match "repo/adr/0*.md" }}
+  {{ $md := .Content }}
+  {{ $name := path.BaseName .Name }}
+  {{ $h := index (findRESubmatch `(?m)^#\s+(\d+)\.\s+(.+)$` $md 1) 0 }}
+  {{ $status := index (findRESubmatch `(?m)^- Status:\s*(.+)$` $md 1) 0 1 | default "" }}
+  {{ $.AddPage (dict
+    "path" $name
+    "title" (printf "%s. %s" (index $h 1) (index $h 2))
+    "weight" (int (strings.TrimLeft "0" (index $h 1)))
+    "params" (dict "number" (index $h 1) "short" (index $h 2) "status" ($status | replaceRE `\[(\d+)\]\([^)]*\)` "$1"))
+    "content" (dict "mediaType" "text/markdown" "value" (replaceRE `(?m)\A\s*#\s+.+\n` "" $md 1))
+  ) }}
+{{ end }}

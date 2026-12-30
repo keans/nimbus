@@ -1,0 +1,279 @@
+package wg
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/netip"
+	"testing"
+	"time"
+
+	"golang.zx2c4.com/wireguard/conn"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+
+	"github.com/keans/nimbus/internal/relay"
+	"github.com/keans/nimbus/internal/stun"
+)
+
+func TestBindDiscoversAndHidesSTUN(t *testing.T) {
+	srv, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go stun.Serve(ctx, srv, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+
+	b := newBind(conn.NewStdNetBind())
+	fns, port, err := b.Open(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+
+	// Stand in for wireguard-go's receive loop: record what it would see.
+	seen := make(chan []byte, 16)
+	for _, fn := range fns {
+		go func() {
+			bufs := [][]byte{make([]byte, 2048)}
+			sizes := []int{0}
+			eps := []conn.Endpoint{nil}
+			for {
+				n, err := fn(bufs, sizes, eps)
+				if err != nil {
+					return
+				}
+				for i := range n {
+					if sizes[i] > 0 {
+						seen <- append([]byte(nil), bufs[i][:sizes[i]]...)
+					}
+				}
+			}
+		}()
+	}
+
+	d := &Device{bind: b}
+	qctx, qcancel := context.WithTimeout(ctx, 3*time.Second)
+	defer qcancel()
+	got, err := d.Discover(qctx, srv.LocalAddr().(*net.UDPAddr).AddrPort())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Port() != port || got.Addr() != netip.MustParseAddr("127.0.0.1") {
+		t.Fatalf("discovered %v, want 127.0.0.1:%d", got, port)
+	}
+
+	// Ordinary traffic still reaches WireGuard.
+	c, err := net.Dial("udp4", netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port).String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.Write([]byte("wireguard-ish payload that is long enough"))
+	select {
+	case p := <-seen:
+		if stun.IsResponse(p) {
+			t.Fatal("STUN response leaked to WireGuard")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("ordinary packet not delivered")
+	}
+	select {
+	case p := <-seen:
+		t.Fatalf("unexpected extra packet %q", p)
+	default:
+	}
+}
+
+// recvLoop stands in for wireguard-go's receive loop and reports what it
+// would see.
+type recvd struct {
+	p  []byte
+	ep string
+}
+
+func recvLoop(t *testing.T, fns []conn.ReceiveFunc) chan recvd {
+	t.Helper()
+	ch := make(chan recvd, 16)
+	for _, fn := range fns {
+		go func() {
+			bufs := [][]byte{make([]byte, 2048)}
+			sizes := []int{0}
+			eps := []conn.Endpoint{nil}
+			for {
+				n, err := fn(bufs, sizes, eps)
+				if err != nil {
+					return
+				}
+				for i := range n {
+					if sizes[i] > 0 {
+						ch <- recvd{append([]byte(nil), bufs[i][:sizes[i]]...), eps[i].DstToString()}
+					}
+				}
+			}
+		}()
+	}
+	return ch
+}
+
+func TestBindRelaysPackets(t *testing.T) {
+	srvKey, _ := wgtypes.GeneratePrivateKey()
+	relayPC, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	keyA, _ := wgtypes.GeneratePrivateKey()
+	keyB, _ := wgtypes.GeneratePrivateKey()
+	idA, _ := relay.ParseID("000000000000000a")
+	idB, _ := relay.ParseID("000000000000000b")
+	members := map[string]relay.ID{keyA.PublicKey().String(): idA, keyB.PublicKey().String(): idB}
+	rs := relay.NewServer(func() []wgtypes.Key { return []wgtypes.Key{srvKey} }, func(pub string) (relay.ID, bool) { id, ok := members[pub]; return id, ok }, nil)
+	go stun.Serve(ctx, relayPC, slog.New(slog.NewTextHandler(io.Discard, nil)), rs.Handle)
+	relayAP := relayPC.LocalAddr().(*net.UDPAddr).AddrPort()
+
+	open := func(key wgtypes.Key) (*Device, chan recvd) {
+		b := newBind(conn.NewStdNetBind())
+		fns, _, err := b.Open(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { b.Close() })
+		d := &Device{bind: b}
+		if err := d.SetRelay(relayAP); err != nil {
+			t.Fatal(err)
+		}
+		h, _ := relay.Hello(key, srvKey.PublicKey(), time.Now())
+		if err := d.SendRelay(h); err != nil {
+			t.Fatal(err)
+		}
+		return d, recvLoop(t, fns)
+	}
+	a, _ := open(keyA)
+	_, gotB := open(keyB)
+
+	ep, err := a.bind.ParseEndpoint("relay:000000000000000b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ep.DstToString() != "relay:000000000000000b" {
+		t.Fatalf("endpoint %s", ep.DstToString())
+	}
+	// The hellos race the first packets; resend until one arrives.
+	deadline := time.After(3 * time.Second)
+	for {
+		if err := a.bind.Send([][]byte{[]byte("ciphertext")}, ep); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case r := <-gotB:
+			if string(r.p) != "ciphertext" || r.ep != "relay:000000000000000a" {
+				t.Fatalf("B received %q from %s", r.p, r.ep)
+			}
+			return
+		case <-time.After(100 * time.Millisecond):
+		case <-deadline:
+			t.Fatal("nothing relayed to B")
+		}
+	}
+}
+
+func TestBindDropsForeignRelayFrames(t *testing.T) {
+	b := newBind(conn.NewStdNetBind())
+	fns, port, err := b.Open(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	got := recvLoop(t, fns)
+	d := &Device{bind: b}
+	if err := d.SetRelay(netip.MustParseAddrPort("127.0.0.1:9")); err != nil {
+		t.Fatal(err)
+	}
+	// A recv frame that does not come from the relay must not reach
+	// WireGuard, wrapped or unwrapped.
+	pc, _ := net.ListenPacket("udp4", "127.0.0.1:0")
+	defer pc.Close()
+	to := net.UDPAddrFromAddrPort(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port))
+	pc.WriteTo(relay.AppendData(nil, relay.TypeRecv, relay.ID{1}, []byte("forged")), to)
+	pc.WriteTo([]byte("wireguard"), to)
+	r := <-got
+	if string(r.p) != "wireguard" {
+		t.Fatalf("got %q", r.p)
+	}
+	if _, err := newBind(conn.NewStdNetBind()).ParseEndpoint("relay:000000000000000b"); err == nil {
+		t.Fatal("relay endpoint accepted without a relay")
+	}
+}
+
+// While a relay stream is set, relay frames go over it, and recv frames
+// from it reach WireGuard as from the source's relay endpoint; Close ends
+// the extra receive function (ADR-0063).
+func TestBindRelayStream(t *testing.T) {
+	b := newBind(conn.NewStdNetBind())
+	fns, _, err := b.Open(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &Device{bind: b}
+	if err := d.SetRelay(netip.MustParseAddrPort("127.0.0.1:3478")); err != nil {
+		t.Fatal(err)
+	}
+	node, relaySide := net.Pipe()
+	done := d.UseRelayStream(node)
+	if !d.RelayStream() {
+		t.Fatal("stream not in use")
+	}
+	peer, _ := relay.ParseID("00000000000000aa")
+	ep, err := b.ParseEndpoint(RelayPrefix + peer.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Out: a send frame on the stream.
+	go func() { _ = b.Send([][]byte{[]byte("wg out")}, ep) }()
+	buf := make([]byte, relay.MaxFrame)
+	_ = relaySide.SetReadDeadline(time.Now().Add(2 * time.Second))
+	f, err := relay.ReadFrame(relaySide, buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, p, _ := relay.ParseData(f); relay.Type(f) != relay.TypeSend || id != peer || string(p) != "wg out" {
+		t.Fatalf("stream got %q", f)
+	}
+
+	// In: through the last receive function, from the peer's endpoint.
+	go func() { _ = relay.WriteFrame(relaySide, relay.AppendData(nil, relay.TypeRecv, peer, []byte("wg in"))) }()
+	stream := fns[len(fns)-1]
+	bufs, sizes, eps := [][]byte{make([]byte, 2048)}, []int{0}, []conn.Endpoint{nil}
+	if n, err := stream(bufs, sizes, eps); err != nil || n != 1 || string(bufs[0][:sizes[0]]) != "wg in" ||
+		eps[0].DstToString() != RelayPrefix+peer.String() {
+		t.Fatalf("received %d %q from %v, %v", n, bufs[0][:sizes[0]], eps[0], err)
+	}
+
+	// The stream ends: back to UDP.
+	_ = relaySide.Close()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("end of the stream not reported")
+	}
+	if d.RelayStream() {
+		t.Fatal("ended stream still in use")
+	}
+
+	ended := make(chan error, 1)
+	go func() { _, err := stream(bufs, sizes, eps); ended <- err }()
+	_ = b.Close()
+	select {
+	case err := <-ended:
+		if !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("after Close: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("receive function not ended by Close")
+	}
+}

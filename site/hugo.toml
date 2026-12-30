@@ -1,0 +1,52 @@
+# Documentation site (ADR-0024), themed with hugo-geekdoc. Build with
+# 'make docs', preview with 'make docs-serve'; both fetch the pinned theme
+# release first. The pages come from the Markdown in the repository
+# (README.md, docs/); nothing is copied, so there is one source.
+baseURL = "/"
+# Links relative to each page, so the site works wherever it is put: at a
+# host's root, below a path, or opened from bin/site.
+relativeURLs = true
+title = "Nimbus"
+locale = "en"
+theme = "hugo-geekdoc"
+pluralizeListTitles = false
+disableKinds = ["taxonomy", "term", "rss", "sitemap"]
+
+[params]
+  description = "A WireGuard mesh network with a central coordination server."
+  geekdocDescription = "A WireGuard mesh network with a central coordination server."
+  geekdocBreadcrumb = true
+  geekdocSearch = false
+  geekdocCollapseSection = false
+  # Base URL for links to repository files that are not part of the site,
+  # such as Makefile. Empty: such links are shown as plain text.
+  repoURL = ""
+
+[markup.goldmark.renderer]
+  unsafe = true # geekdoc's shortcodes emit HTML
+[markup.tableOfContents]
+  startLevel = 1
+  endLevel = 9
+[markup.highlight]
+  noClasses = false
+
+[module]
+  [[module.mounts]]
+    source = "content"
+    target = "content"
+  [[module.mounts]]
+    source = "layouts"
+    target = "layouts"
+  # Repository Markdown, read by the content adapters and shortcodes.
+  [[module.mounts]]
+    source = "../docs/adr"
+    target = "assets/repo/adr"
+    files = ["0*.md"]
+  [[module.mounts]]
+    source = "../docs"
+    target = "assets/repo/docs"
+    files = ["about.md", "background.md", "quickstart.md", "architecture.md", "availability.md", "api.md", "testing.md", "nimbus.example.yaml", "acl.example.yaml"]
+  [[module.mounts]]
+    source = ".."
+    target = "assets/repo/root"
+    files = ["/README.md"]

@@ -1,0 +1,58 @@
+# Build output: make, make dist, make release-snapshot, go build ./cmd/nimbus
+/bin/
+/dist/
+/nimbus
+*.test
+*.out
+*.prof
+
+# Apple: make apple-lib, swift build
+/apple/build/
+.build/
+.swiftpm/
+
+# Docs site: the theme is fetched by make docs; output goes to bin/site
+/site/themes/
+/site/public/
+/site/resources/
+/site/.hugo_build.lock
+
+# Local planning and assistant settings
+/TODO.md
+.claude/
+.claude.json
+CLAUDE.md
+CLAUDE.local.md
+
+# Credentials and local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.mobileprovision
+
+# Local Nimbus configuration and agent state
+/nimbus.yaml
+/nimbus.yml
+/acl.yaml
+/acl.yml
+/settings.json
+/network.json
+
+# Runtime data, logs and backups
+*.db
+*.db.*
+*.bolt
+*.sock
+*.log
+*.bak
+*.backup
+
+# OS and editors
+.DS_Store
+.idea/
+.vscode/
+*.swp

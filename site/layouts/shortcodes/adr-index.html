@@ -1,0 +1,12 @@
+<table>
+  <thead><tr><th>#</th><th>Decision</th><th>Status</th></tr></thead>
+  <tbody>
+  {{- range .Page.Pages.ByWeight }}
+    <tr>
+      <td>{{ .Params.number }}</td>
+      <td><a href="{{ .RelPermalink }}">{{ .Params.short }}</a></td>
+      <td>{{ .Params.status }}</td>
+    </tr>
+  {{- end }}
+  </tbody>
+</table>

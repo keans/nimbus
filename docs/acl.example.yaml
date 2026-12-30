@@ -1,0 +1,37 @@
+# Access rules for `nimbus acl set` (ADR-0038). Traffic is denied unless a
+# rule allows it; `nimbus acl clear` allows everything again.
+#
+# from:  "*", a node's host name, tag:<tag> (nimbus nodes tags NODE TAG..., or
+#        authkeys create --tag), or a prefix: nodes in it and hosts behind
+#        subnet routers (ADR-0042)
+# to:    the same, a subnet behind an approved route ("192.168.1.0/24"),
+#        "exit" (the internet through any exit node) or "exit:<node>"
+# ports: "*" (default), icmp, tcp:22, udp:53, tcp:8000-8100, or 443 (TCP and UDP)
+#
+# Answers to allowed connections always pass; rules are about who may start one.
+rules:
+  # Administrators' laptops reach everything, and may use every exit node.
+  - from: [tag:admin]
+    to: ["*", exit]
+
+  # Everyone may ping everyone and reach the web servers on HTTPS.
+  - from: ["*"]
+    to: ["*"]
+    ports: [icmp]
+  - from: ["*"]
+    to: [tag:web]
+    ports: [tcp:443]
+
+  # The web servers reach the database, nothing else on it.
+  - from: [tag:web]
+    to: [tag:db]
+    ports: [tcp:5432]
+
+  # The home router's LAN, for one laptop, and the internet through the router.
+  - from: [laptop]
+    to: [192.168.1.0/24, exit:home-router]
+
+  # The office printers' network may send scans to the file server.
+  - from: [10.20.30.0/24]
+    to: [fileserver]
+    ports: [tcp:445]

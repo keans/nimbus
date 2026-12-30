@@ -1,0 +1,23 @@
+{{/* Top-level pages generated from repository Markdown (ADR-0024). They
+     are sections, not single pages: the theme's sidebar lists only
+     sections, so single pages at the top would not appear in it. */}}
+{{ $pages := slice
+  (dict "path" "about" "file" "repo/docs/about.md" "weight" 1)
+  (dict "path" "quickstart" "file" "repo/docs/quickstart.md" "weight" 3)
+  (dict "path" "background" "file" "repo/docs/background.md" "weight" 5)
+  (dict "path" "architecture" "file" "repo/docs/architecture.md" "weight" 10)
+  (dict "path" "availability" "file" "repo/docs/availability.md" "weight" 12)
+  (dict "path" "api" "file" "repo/docs/api.md" "weight" 14)
+  (dict "path" "testing" "file" "repo/docs/testing.md" "weight" 30)
+}}
+{{ range $pages }}
+  {{ $md := (resources.Get .file).Content }}
+  {{ $title := index (findRESubmatch `(?m)^#\s+(.+)$` $md 1) 0 1 }}
+  {{ $.AddPage (dict
+    "path" .path
+    "kind" "section"
+    "title" $title
+    "weight" .weight
+    "content" (dict "mediaType" "text/markdown" "value" (replaceRE `(?m)\A\s*#\s+.+\n` "" $md 1))
+  ) }}
+{{ end }}

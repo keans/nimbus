@@ -1,0 +1,140 @@
+# End-to-end mesh test (run with test/e2e/run.sh). Topology:
+#
+#   public 172.28.0.0/24:  server .10 (API + STUN + relay), router1 .11, router2 .12,
+#                          node3 .13, router3 .14
+#   lan1   10.1.0.0/24:    router1 .2, node1 .10, node4 .11   (behind router1's NAT)
+#   lan2   10.2.0.0/24:    router2 .2, node2 .10              (behind router2's NAT)
+#   lan3   10.3.0.0/24:    router3 .2, node5 .10              (behind router3's symmetric NAT)
+#   internet 198.51.100.0/24: node3 .13, web .30                (reachable only through node3)
+#
+# node1 <-> node2 needs hole punching through two NATs, node1 <-> node4 their
+# local endpoints (no hairpinning), node3 has no NAT (ADR-0026). node5's NAT
+# picks a new port per destination, so its STUN-discovered port is useless:
+# it reaches node1, node2 and node4 only through the relay, and node3
+# directly (ADR-0027). The server uses its self-signed certificate; nodes
+# join with a pinned join code. The overlay is dual-stack (--cidr6). node3
+# offers itself as exit node (ADR-0030): web is reachable only through it.
+# node2 and node4 offer their LANs as subnet routes (ADR-0033).
+# Node names resolve under nimbus.internal; Alpine has no systemd-resolved,
+# so they go into /etc/hosts, and each agent's DNS server answers too
+# (ADR-0031).
+x-image: &image
+  build: { context: ../.., dockerfile: test/e2e/Dockerfile }
+  image: nimbus-e2e
+
+x-router: &router
+  <<: *image
+  cap_add: [NET_ADMIN]
+  sysctls: { net.ipv4.ip_forward: "1" }
+  entrypoint: ["router.sh"]
+
+x-node: &node
+  <<: *image
+  cap_add: [NET_ADMIN]
+  sysctls: { net.ipv6.conf.all.disable_ipv6: "0" }   # for the IPv6 overlay (ADR-0029)
+  devices: ["/dev/net/tun:/dev/net/tun"]
+  depends_on: [server]
+  command: ["up"]
+
+x-env: &env
+  NIMBUS_JOIN: ${NIMBUS_JOIN:-}   # created by run.sh via 'nimbus authkeys create'
+  NIMBUS_STATE_DIR: /var/lib/nimbus
+
+services:
+  server:
+    <<: *image
+    command: ["server", "--url=https://172.28.0.10:8443", "--db=/var/lib/nimbus/server.db", "--cidr6=fd7a:1b2c:3d4e::/64",
+              "--poll-timeout=5s", "--offline-after=15s", "--metrics-listen=127.0.0.1:9101"]
+    networks: { public: { ipv4_address: 172.28.0.10 } }
+    volumes: ["server:/var/lib/nimbus"]   # survives a stop, for the restore test
+  router1:
+    <<: *router
+    environment: { LAN: 10.1.0.0/24 }
+    networks: { public: { ipv4_address: 172.28.0.11 }, lan1: { ipv4_address: 10.1.0.2 } }
+  router2:
+    <<: *router
+    environment: { LAN: 10.2.0.0/24 }
+    networks: { public: { ipv4_address: 172.28.0.12 }, lan2: { ipv4_address: 10.2.0.2 } }
+  router3:
+    <<: *router
+    environment: { LAN: 10.3.0.0/24, SYMMETRIC: "1" }
+    networks: { public: { ipv4_address: 172.28.0.14 }, lan3: { ipv4_address: 10.3.0.2 } }
+  node1:
+    <<: *node
+    hostname: node1
+    depends_on: [server, router1]
+    environment:
+      <<: *env
+      NIMBUS_E2E_GATEWAY: 10.1.0.2
+      NIMBUS_STATUS_GROUP: nobody   # 'nimbus status' without root (ADR-0022)
+      NIMBUS_EXIT_DNS_REQUIRED: "true"
+      NIMBUS_EXIT_NODE_REQUIRED: "true"   # the kill switch (ADR-0056)
+    networks: { lan1: { ipv4_address: 10.1.0.10 } }
+    volumes: ["node1:/var/lib/nimbus"]
+  node4:
+    <<: *node
+    hostname: node4
+    depends_on: [server, router1]
+    environment:
+      <<: *env
+      NIMBUS_E2E_GATEWAY: 10.1.0.2
+      NIMBUS_ADVERTISE_ROUTES: 10.1.0.0/24
+    sysctls: { net.ipv6.conf.all.disable_ipv6: "0", net.ipv4.ip_forward: "1" }
+    networks: { lan1: { ipv4_address: 10.1.0.11 } }
+    volumes: ["node4:/var/lib/nimbus"]
+  node2:
+    <<: *node
+    hostname: node2
+    depends_on: [server, router2]
+    environment:
+      <<: *env
+      NIMBUS_E2E_GATEWAY: 10.2.0.2
+      NIMBUS_ADVERTISE_ROUTES: 10.2.0.0/24
+    sysctls: { net.ipv6.conf.all.disable_ipv6: "0", net.ipv4.ip_forward: "1" }
+    networks: { lan2: { ipv4_address: 10.2.0.10 } }
+    volumes: ["node2:/var/lib/nimbus"]
+  node3:
+    <<: *node
+    hostname: node3
+    environment:
+      <<: *env
+      NIMBUS_ADVERTISE_EXIT: "true"
+    # Docker's /proc/sys is read-only: forwarding is enabled here, and the
+    # agent finds it on.
+    sysctls: { net.ipv6.conf.all.disable_ipv6: "0", net.ipv4.ip_forward: "1" }
+    networks:
+      public: { ipv4_address: 172.28.0.13 }
+      internet: { ipv4_address: 198.51.100.13 }
+    volumes: ["node3:/var/lib/nimbus"]
+  node5:
+    <<: *node
+    hostname: node5
+    depends_on: [server, router3]
+    environment:
+      <<: *env
+      NIMBUS_E2E_GATEWAY: 10.3.0.2
+      NIMBUS_METRICS_LISTEN: 127.0.0.1:9586   # ADR-0049
+    networks: { lan3: { ipv4_address: 10.3.0.10 } }
+    volumes: ["node5:/var/lib/nimbus"]
+
+  web:
+    <<: *image
+    entrypoint: ["sleep", "infinity"]
+    networks: { internet: { ipv4_address: 198.51.100.30 } }
+
+networks:
+  public: { ipam: { config: [{ subnet: 172.28.0.0/24 }] } }
+  internet: { internal: true, ipam: { config: [{ subnet: 198.51.100.0/24 }] } }
+  lan1: { internal: true, ipam: { config: [{ subnet: 10.1.0.0/24 }] } }
+  lan2: { internal: true, ipam: { config: [{ subnet: 10.2.0.0/24 }] } }
+  lan3: { internal: true, ipam: { config: [{ subnet: 10.3.0.0/24 }] } }
+
+# State directories outlive containers, so a recreated node keeps its key
+# and remembered settings (ADR-0021).
+volumes:
+  server: {}
+  node1: {}
+  node2: {}
+  node3: {}
+  node4: {}
+  node5: {}

@@ -1,0 +1,4 @@
+{{- /* Markdown of a repository file (mounted under assets/repo), without
+       its title line; use with {{% %}} so links go through the render hook. */ -}}
+{{- $md := (resources.Get (.Get 0)).Content -}}
+{{- replaceRE `(?m)\A\s*#\s+.+\n` "" $md 1 -}}

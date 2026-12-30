@@ -1,0 +1,45 @@
+{{- /* Repository links point at Markdown files (docs/adr/0012-x.md,
+       architecture.md). Map them to site pages; files that are
+       not on the site go to params.repoURL, or become plain text. */ -}}
+{{- $dest := .Destination -}}
+{{- $frag := "" -}}
+{{- with findRESubmatch `^([^#]*)(#.*)$` $dest 1 }}{{ $dest = index . 0 1 }}{{ $frag = index . 0 2 }}{{ end -}}
+{{- $url := "" -}}
+{{- $external := or (strings.HasPrefix $dest "http:") (strings.HasPrefix $dest "https:") (strings.HasPrefix $dest "mailto:") (eq $dest "") -}}
+{{- if $external -}}
+  {{- $url = .Destination -}}
+{{- else -}}
+  {{- $base := path.Base $dest -}}
+  {{- if findRE `^\d{4}-.+\.md$` $base -}}
+    {{- $url = printf "/adr/%s/" (strings.TrimSuffix ".md" $base) -}}
+  {{- else if and (eq $base "README.md") (or (strings.Contains $dest "adr") (eq .Page.Section "adr")) -}}
+    {{- $url = "/adr/" -}}
+  {{- else if eq $base "architecture.md" -}}
+    {{- $url = "/architecture/" -}}
+  {{- else if eq $base "quickstart.md" -}}
+    {{- $url = "/quickstart/" -}}
+  {{- else if eq $base "about.md" -}}
+    {{- $url = "/about/" -}}
+  {{- else if eq $base "background.md" -}}
+    {{- $url = "/background/" -}}
+  {{- else if eq $base "availability.md" -}}
+    {{- $url = "/availability/" -}}
+  {{- else if eq $base "api.md" -}}
+    {{- $url = "/api/" -}}
+  {{- else if eq $base "testing.md" -}}
+    {{- $url = "/testing/" -}}
+  {{- else if eq $base "nimbus.example.yaml" -}}
+    {{- $url = "/configuration/" -}}
+  {{- else if eq $base "acl.example.yaml" -}}
+    {{- $url = "/access-rules/" -}}
+  {{- end -}}
+  {{- with $url }}{{ $url = printf "%s%s" (relURL (strings.TrimPrefix "/" .)) $frag }}{{ end -}}
+  {{- if and (not $url) site.Params.repoURL -}}
+    {{- $url = printf "%s/%s" (strings.TrimSuffix "/" site.Params.repoURL) (strings.TrimPrefix "./" .Destination) -}}
+  {{- end -}}
+{{- end -}}
+{{- if $url -}}
+<a href="{{ $url | safeURL }}"{{ with .Title }} title="{{ . }}"{{ end }}{{ if $external }} rel="noopener"{{ end }}>{{ .Text | safeHTML }}</a>
+{{- else -}}
+{{ .Text | safeHTML }}
+{{- end -}}

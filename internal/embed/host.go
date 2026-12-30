@@ -1,0 +1,193 @@
+// Package embed runs the agent inside an app's Network Extension
+// (ADR-0047). The system owns the tunnel there: it hands the agent a TUN
+// file descriptor and applies addresses, routes and DNS from the
+// extension's network settings. Host turns the agent's calls into those
+// settings; Tunnel starts the agent and serves its API (ADR-0046) to the
+// app through provider messages.
+package embed
+
+import (
+	"errors"
+	"net/netip"
+	"os"
+	"slices"
+	"sync"
+
+	"golang.zx2c4.com/wireguard/tun"
+
+	"github.com/keans/nimbus/internal/agent"
+)
+
+// Settings are the extension's network settings, which the Swift side
+// turns into NEPacketTunnelNetworkSettings. They are sent whole on every
+// change.
+type Settings struct {
+	// Addresses are the interface's overlay addresses with their
+	// network's length.
+	Addresses []netip.Prefix `json:"addresses"`
+	// Routes go into the tunnel: the overlay, peers' subnets and, with an
+	// exit node, the default routes.
+	Routes []netip.Prefix `json:"routes"`
+	MTU    int            `json:"mtu"`
+	// DNSServers, if set, answer the names in MatchDomains; with no
+	// MatchDomains, every name (ADR-0031, ADR-0034).
+	DNSServers   []netip.Addr `json:"dns_servers,omitempty"`
+	MatchDomains []string     `json:"match_domains,omitempty"`
+}
+
+// Host is an agent.Host for a Network Extension.
+type Host struct {
+	fd    int
+	apply func(Settings) error
+	// openTUN replaces the file descriptor in tests.
+	openTUN func(mtu int) (tun.Device, error)
+
+	mu  sync.Mutex
+	cur Settings
+}
+
+// NewHost returns a Host for the tunnel file descriptor fd that calls
+// apply with the network settings whenever they change.
+func NewHost(fd int, apply func(Settings) error) *Host {
+	return &Host{fd: fd, apply: apply}
+}
+
+var _ agent.Host = (*Host)(nil)
+
+// OpenTUN wraps the extension's tunnel.
+func (h *Host) OpenTUN(_ string, mtu int) (tun.Device, error) {
+	if h.openTUN != nil {
+		h.mu.Lock()
+		h.cur.MTU = mtu
+		h.mu.Unlock()
+		return h.openTUN(mtu)
+	}
+	if h.fd < 0 {
+		return nil, errors.New("no tunnel file descriptor")
+	}
+	h.mu.Lock()
+	h.cur.MTU = mtu
+	h.mu.Unlock()
+	return tun.CreateTUNFromFile(os.NewFile(uintptr(h.fd), "utun"), mtu)
+}
+
+func (h *Host) update(f func(*Settings)) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	next := h.cur
+	next.Addresses = slices.Clone(h.cur.Addresses)
+	next.Routes = slices.Clone(h.cur.Routes)
+	f(&next)
+	if equal(next, h.cur) {
+		return nil
+	}
+	if err := h.apply(next); err != nil {
+		return err
+	}
+	h.cur = next
+	return nil
+}
+
+func equal(a, b Settings) bool {
+	return slices.Equal(a.Addresses, b.Addresses) && slices.Equal(a.Routes, b.Routes) && a.MTU == b.MTU &&
+		slices.Equal(a.DNSServers, b.DNSServers) && slices.Equal(a.MatchDomains, b.MatchDomains)
+}
+
+// Configure sets the addresses; their networks go into the tunnel.
+func (h *Host) Configure(_ string, addrs []netip.Prefix) error {
+	return h.update(func(s *Settings) {
+		s.Addresses = slices.Clone(addrs)
+		s.Routes = withOverlay(addrs, s.Routes)
+	})
+}
+
+// Teardown removes everything: the extension is stopping.
+func (h *Host) Teardown(string, []netip.Prefix) error {
+	return h.update(func(s *Settings) { *s = Settings{MTU: s.MTU} })
+}
+
+// withOverlay is routes with the networks of addrs, sorted, without
+// duplicates.
+func withOverlay(addrs, routes []netip.Prefix) []netip.Prefix {
+	out := slices.Clone(routes)
+	for _, a := range addrs {
+		if p := a.Masked(); !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	slices.SortFunc(out, func(x, y netip.Prefix) int {
+		if c := x.Addr().Compare(y.Addr()); c != 0 {
+			return c
+		}
+		return x.Bits() - y.Bits()
+	})
+	return out
+}
+
+// StartRoutes returns the routes into the tunnel. The extension's own
+// sockets never go through it, so there is nothing to bypass.
+func (h *Host) StartRoutes(string) (agent.RouteTable, error) { return routeTable{h}, nil }
+
+type routeTable struct{ h *Host }
+
+// Sync routes tunnel, and with exit the default routes, into the tunnel.
+func (r routeTable) Sync(tunnel []netip.Prefix, exit bool, _ []netip.Addr) error {
+	if exit {
+		tunnel = append(slices.Clone(tunnel), netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0"))
+	}
+	return r.h.update(func(s *Settings) { s.Routes = withOverlay(s.Addresses, tunnel) })
+}
+
+func (r routeTable) Stop() error {
+	return r.h.update(func(s *Settings) { s.Routes = withOverlay(s.Addresses, nil) })
+}
+
+// NewForward refuses: an extension cannot forward other hosts' traffic.
+func (h *Host) NewForward(string) agent.Forwarder { return noForward{} }
+
+// CanForward is false.
+func (h *Host) CanForward() bool { return false }
+
+type noForward struct{}
+
+func (noForward) Set(_, _ netip.Prefix, exit bool, routes []netip.Prefix) error {
+	if exit || len(routes) > 0 {
+		return errors.New("the app cannot be an exit node or subnet router; run the nimbus command line on Linux or macOS for that")
+	}
+	return nil
+}
+func (noForward) Stop() error    { return nil }
+func (noForward) Warning() error { return nil }
+
+// KeepDNS has nothing to keep: the system applies the tunnel's settings
+// and nothing else rewrites them.
+func (h *Host) KeepDNS(netip.Addr, string) (bool, error) { return false, nil }
+
+// SetDNS sends the mesh's names, or with all every name, to the agent's
+// DNS server through the extension's DNS settings.
+func (h *Host) SetDNS(_ string, server netip.Addr, domain string, zones []string, all bool) (string, func() error, error) {
+	err := h.update(func(s *Settings) {
+		s.DNSServers = []netip.Addr{server}
+		s.MatchDomains = nil
+		if !all {
+			s.MatchDomains = append([]string{domain}, zones...)
+		}
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	undo := func() error {
+		return h.update(func(s *Settings) { s.DNSServers, s.MatchDomains = nil, nil })
+	}
+	if all {
+		return "network extension, all names", undo, nil
+	}
+	return "network extension", undo, nil
+}
+
+// Current returns the settings last applied.
+func (h *Host) Current() Settings {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.cur
+}
