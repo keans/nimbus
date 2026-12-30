@@ -14,8 +14,8 @@ import Foundation
 import PackageDescription
 
 // Set by the release workflow for the tag; empty between releases.
-let coreVersion = ""
-let coreChecksum = ""
+let coreVersion = "v0.1.4-fix2"
+let coreChecksum = "a9f106d50e908f0711615db054c7450267f790fa830b228160132c7d01eebefb"
 
 let localCore = "apple/build/NimbusCore.xcframework"
 let packageDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path
