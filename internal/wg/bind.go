@@ -91,14 +91,26 @@ func (b *udpBind) fromRelayAddr(from conn.Endpoint) bool {
 }
 
 // fromAddr reports whether a packet received from from came from ap.
+// For a server on loopback, any loopback address with its port counts:
+// the server's name may resolve to 127.0.1.1, as /etc/hosts often has
+// it, while a server listening on all addresses answers from 127.0.0.1.
+// All of loopback is this host, so nobody else can send from there
+// (ADR-0080).
 func fromAddr(from conn.Endpoint, ap netip.AddrPort) bool {
 	if !ap.IsValid() || from == nil {
 		return false
 	}
+	var src netip.AddrPort
 	if se, ok := from.(*conn.StdNetEndpoint); ok {
-		return se.AddrPort == ap // without formatting both, per packet
+		src = se.AddrPort // without formatting, per packet
+	} else if src, _ = netip.ParseAddrPort(from.DstToString()); !src.IsValid() {
+		return false
 	}
-	return from.DstToString() == ap.String()
+	if src == ap {
+		return true
+	}
+	a, b := src.Addr().Unmap(), ap.Addr().Unmap()
+	return src.Port() == ap.Port() && a.IsLoopback() && b.IsLoopback() && a.Is4() == b.Is4()
 }
 
 // stunWait is a STUN query waiting for its answer from server.

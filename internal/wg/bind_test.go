@@ -284,3 +284,30 @@ func TestBindRelayStream(t *testing.T) {
 		t.Fatal("receive function not ended by Close")
 	}
 }
+
+// A server on loopback answers from 127.0.0.1 when its name resolves to
+// 127.0.1.1 on its host; other sources, ports and families do not count
+// (ADR-0080).
+func TestFromAddrLoopback(t *testing.T) {
+	from := func(s string) conn.Endpoint { return &conn.StdNetEndpoint{AddrPort: netip.MustParseAddrPort(s)} }
+	server := netip.MustParseAddrPort("127.0.1.1:3478")
+	for src, want := range map[string]bool{
+		"127.0.1.1:3478":          true,
+		"127.0.0.1:3478":          true,
+		"127.0.0.1:3479":          false,
+		"[::1]:3478":              false,
+		"[::ffff:127.0.0.1]:3478": true,
+		"192.0.2.1:3478":          false,
+	} {
+		if got := fromAddr(from(src), server); got != want {
+			t.Errorf("from %s to %s: %v", src, server, got)
+		}
+	}
+	public := netip.MustParseAddrPort("159.69.144.16:3478")
+	if fromAddr(from("127.0.0.1:3478"), public) || !fromAddr(from("159.69.144.16:3478"), public) {
+		t.Error("a public server's address must match exactly")
+	}
+	if fromAddr(nil, server) || fromAddr(from("127.0.0.1:3478"), netip.AddrPort{}) {
+		t.Error("nil source or no server matched")
+	}
+}

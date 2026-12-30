@@ -27,7 +27,7 @@ The release workflow targets Linux and macOS on amd64 and arm64 ([ADR-0059](adr/
 brew install keans/nimbus/nimbus
 sudo brew services start nimbus
 
-V=0.1.4                                           # the release, without the leading v
+V=0.1.5                                           # the release, without the leading v
 curl -fLO "https://github.com/keans/nimbus/releases/download/v${V}/nimbus_${V}_amd64.deb"
 sudo apt install "./nimbus_${V}_amd64.deb"        # Debian, Ubuntu: /usr/bin/nimbus and the agent's systemd unit
 curl -fLO "https://github.com/keans/nimbus/releases/download/v${V}/nimbus-${V}-1.x86_64.rpm"

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5 — 2026-12-30
+
+### Fixed
+
+- A node on the server's own host dropped every UDP answer from the server when the host's name resolved to `127.0.1.1`, as on Debian and Ubuntu: the answers came from `127.0.0.1`. It reported "UDP to the server is blocked" and could not be reached through the relay. It now takes the server's answers from any loopback address ([ADR-0080](docs/adr/0080-server-host-node-endpoint.md)). Update that node and restart it.
+
 ## 0.1.4 — 2026-12-30
 
 ### Fixed
