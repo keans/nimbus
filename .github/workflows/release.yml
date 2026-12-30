@@ -11,6 +11,10 @@ on:
       version:
         description: Version to release, e.g. v0.1.0
         required: true
+      apple_silicon:
+        description: Use an Apple Silicon runner instead of Intel for the Apple build
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,7 +23,8 @@ concurrency: release
 
 jobs:
   tag:
-    runs-on: macos-15
+    # Both hosts cross-compile the same slices. Switch pools if capacity is limited.
+    runs-on: ${{ inputs.apple_silicon && 'macos-15' || 'macos-15-intel' }}
     permissions:
       contents: write # push the tag
     env:
