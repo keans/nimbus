@@ -18,6 +18,18 @@ Upgrade with `brew upgrade nimbus`. To keep the agent running after you join, us
 
 ### Debian and Ubuntu
 
+Add the apt repository once, then install and upgrade with apt:
+
+```sh
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://keans.github.io/nimbus/apt/nimbus.gpg | sudo tee /etc/apt/keyrings/nimbus.gpg >/dev/null
+echo "deb [signed-by=/etc/apt/keyrings/nimbus.gpg] https://keans.github.io/nimbus/apt stable main" \
+  | sudo tee /etc/apt/sources.list.d/nimbus.list
+sudo apt update && sudo apt install nimbus
+```
+
+Or install a package from a release:
+
 ```sh
 V=0.1.0
 ARCH=$(dpkg --print-architecture)   # amd64 or arm64
@@ -34,7 +46,7 @@ curl -fLO "https://github.com/keans/nimbus/releases/download/v${V}/nimbus-${V}-1
 sudo dnf install "./nimbus-${V}-1.${ARCH}.rpm"
 ```
 
-The deb and rpm packages install the binary and the agent's systemd unit, and start nothing. Upgrade by installing a newer package the same way: `apt upgrade` and `dnf upgrade` do not find new versions yet.
+The deb and rpm packages install the binary and the agent's systemd unit, and start nothing. From the apt repository, `apt upgrade` finds new versions. Upgrade a downloaded package by installing a newer one the same way: `dnf upgrade` does not find new versions yet.
 
 ### Other Linux, or macOS without Homebrew
 

@@ -34,7 +34,19 @@ curl -fLO "https://github.com/keans/nimbus/releases/download/v${V}/nimbus-${V}-1
 sudo dnf install "./nimbus-${V}-1.x86_64.rpm"     # Fedora, RHEL
 ```
 
-On arm64 the packages are `nimbus_${V}_arm64.deb` and `nimbus-${V}-1.aarch64.rpm`. Without a package manager, take the bare binary of the latest release, `nimbus-<os>-<arch>` (for example `nimbus-linux-amd64` or `nimbus-darwin-arm64`), from `https://github.com/keans/nimbus/releases/latest/download/` and install it with `sudo install -m 755`. Upgrade by installing a newer package the same way, or with `brew upgrade nimbus`. Until there are apt and yum repositories, `apt upgrade` and `dnf upgrade` do not find new versions.
+On arm64 the packages are `nimbus_${V}_arm64.deb` and `nimbus-${V}-1.aarch64.rpm`. Without a package manager, take the bare binary of the latest release, `nimbus-<os>-<arch>` (for example `nimbus-linux-amd64` or `nimbus-darwin-arm64`), from `https://github.com/keans/nimbus/releases/latest/download/` and install it with `sudo install -m 755`. Upgrade by installing a newer package the same way, or with `brew upgrade nimbus`. Until there is a yum repository, `dnf upgrade` does not find new versions.
+
+### Apt repository
+
+On Debian and Ubuntu, the apt repository on GitHub Pages holds the packages of the latest three releases, signed with the repository's own key ([ADR-0073](adr/0073-apt-repository.md)). Add it once, then install and upgrade with apt:
+
+```sh
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://keans.github.io/nimbus/apt/nimbus.gpg | sudo tee /etc/apt/keyrings/nimbus.gpg >/dev/null
+echo "deb [signed-by=/etc/apt/keyrings/nimbus.gpg] https://keans.github.io/nimbus/apt stable main" \
+  | sudo tee /etc/apt/sources.list.d/nimbus.list
+sudo apt update && sudo apt install nimbus     # later: sudo apt upgrade
+```
 
 Each release also has tarballs, the bare binaries for `nimbus server --downloads`, and `NimbusCore.xcframework.zip` for the apps. `SHA256SUMS` covers them all and is signed keylessly with cosign by the release workflow:
 

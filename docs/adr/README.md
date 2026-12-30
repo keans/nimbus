@@ -76,3 +76,4 @@ The process is defined in [0001](0001-record-architecture-decisions.md). New ADR
 | [0070](0070-exit-routes-from-one-reading.md) | Exit routes chosen from the reading that installs them | accepted |
 | [0071](0071-privacy-of-locations-and-lookups.md) | Privacy of node locations and DNS lookups | accepted |
 | [0072](0072-required-exit-dns.md) | Block off-tunnel DNS while an exit node is selected | accepted |
+| [0073](0073-apt-repository.md) | Apt repository on GitHub Pages | accepted |

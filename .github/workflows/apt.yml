@@ -1,0 +1,64 @@
+# Publishes the apt repository (ADR-0073) on GitHub Pages, at
+# https://keans.github.io/nimbus/apt, after each successful Release run
+# or when started by hand. It takes the deb packages of the latest
+# releases, builds and signs the indexes with the secret APT_SIGNING_KEY
+# (packaging/apt-repo.sh) and deploys them. A release made with
+# GITHUB_TOKEN raises no release event, hence workflow_run.
+name: Apt repository
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write # deploy to GitHub Pages
+      id-token: write # deploy-pages proves the run's identity
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}apt/
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      KEEP: 3 # releases whose packages stay in the repository
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the packages of the latest releases
+        run: |
+          pool=public/apt/pool/main/n/nimbus
+          mkdir -p "$pool"
+          gh release list --exclude-drafts --limit "$KEEP" --json tagName --jq '.[].tagName' |
+            while read -r tag; do
+              gh release download "$tag" --pattern '*.deb' --dir "$pool"
+            done
+          ls -l "$pool"
+      - name: Import the signing key
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          [ -n "$APT_SIGNING_KEY" ] || { echo "the secret APT_SIGNING_KEY is not set"; exit 1; }
+          printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --import
+      - name: Install apt-ftparchive
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends apt-utils
+      - name: Build and sign the repository
+        run: packaging/apt-repo.sh public/apt
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - id: deploy
+        uses: actions/deploy-pages@v4
