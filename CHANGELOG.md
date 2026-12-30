@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- `nimbus status`, `exit-node` and `down` say when no agent runs on the host, instead of a socket error. On a Mac they point to the Nimbus app, whose agent has no socket and which shows the status itself.
+
 ## 0.1.5 — 2026-12-30
 
 ### Fixed

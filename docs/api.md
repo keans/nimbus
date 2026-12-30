@@ -77,6 +77,9 @@ sends each request as a provider message, an envelope
 package in this repository wraps it (`NimbusAPI`: `NimbusClient`,
 `ProviderMessageTransport`), so the app calls `client.status(since:)` and
 `client.setExitNode(_:)`.
+The command line cannot reach that agent: on a Mac where only the app
+runs, `nimbus status`, `exit-node` and `down` say that no agent runs
+there and that the app shows the status.
 
 ### Packet tunnel provider
 

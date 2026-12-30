@@ -227,7 +227,7 @@ func (c *ExitNodeCmd) Run(*Globals) error {
 	if c.Node == "" {
 		s, err := agent.FetchStatus(ctx, socket)
 		if err != nil {
-			return err
+			return noAgentErr(err)
 		}
 		if len(s.ExitNodes) == 0 {
 			fmt.Println("no exit nodes: a Linux or macOS node offers itself with 'nimbus up --advertise-exit', and the administrator approves it with 'nimbus nodes exit <node> on'")
@@ -250,7 +250,7 @@ func (c *ExitNodeCmd) Run(*Globals) error {
 	}
 	resp, err := agent.SetExitNode(ctx, socket, node)
 	if err != nil {
-		return err
+		return noAgentErr(err)
 	}
 	for _, e := range resp.Errors {
 		fmt.Fprintf(os.Stderr, "warning: %s\n", safe(e))

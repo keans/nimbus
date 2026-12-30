@@ -101,7 +101,7 @@ func (c *DownCmd) Run(*Globals) error {
 	ctx, cancel := context.WithTimeout(context.Background(), c.Timeout)
 	defer cancel()
 	if err := agent.Shutdown(ctx, socket); err != nil {
-		return err
+		return noAgentErr(err)
 	}
 	for {
 		if _, err := os.Stat(socket); errors.Is(err, os.ErrNotExist) {

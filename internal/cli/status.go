@@ -31,6 +31,9 @@ func (c *StatusCmd) Run(*Globals) error {
 	}
 	s, err := agent.FetchStatus(ctx, socket)
 	if err != nil {
+		if noAgent(err) {
+			return noAgentErr(err)
+		}
 		if os.Geteuid() != 0 {
 			return fmt.Errorf("%w\nRun with sudo, or start the agent with --status-group=<a group you are in>", err)
 		}
