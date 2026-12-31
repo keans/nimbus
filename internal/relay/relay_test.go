@@ -72,3 +72,19 @@ func TestNotConfusedWithSTUNOrWireGuard(t *testing.T) {
 		t.Fatal("relay taken for STUN")
 	}
 }
+
+func TestProbeFrames(t *testing.T) {
+	n := Nonce{1, 2, 3}
+	for _, typ := range []byte{TypePing, TypePong} {
+		got, gn, ok := ParseProbe(AppendProbe(nil, typ, n))
+		if !ok || got != typ || gn != n {
+			t.Fatalf("%d: %d %v %v", typ, got, gn, ok)
+		}
+	}
+	if _, _, ok := ParseProbe(AppendData(nil, TypeSend, ID{1}, []byte("x"))); ok {
+		t.Fatal("a send frame parsed as a probe")
+	}
+	if _, _, ok := ParseProbe(AppendProbe(nil, TypePing, n)[:5]); ok {
+		t.Fatal("short probe parsed")
+	}
+}

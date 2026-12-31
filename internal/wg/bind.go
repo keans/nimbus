@@ -50,6 +50,12 @@ type udpBind struct {
 	streamOut []byte             // the frames of one write to stream
 	streamIn  chan streamPacket  // read from stream, for WireGuard
 	closing   chan struct{}      // closed by Close, ends the stream's receive function
+
+	// Probes (ADR-0082): pings are answered only from these addresses,
+	// the peers' direct endpoints, so the socket reflects nothing to
+	// anyone else; pongs go to onPong.
+	probeIPs map[netip.Addr]bool
+	onPong   func(from netip.AddrPort, n relay.Nonce)
 }
 
 type streamPacket struct {
@@ -151,6 +157,7 @@ func (b *udpBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 				case relay.Is(p):
 					sizes[j] = 0
 					if !b.fromRelayAddr(eps[j]) {
+						b.probe(p, eps[j])
 						continue
 					}
 					if data, ep := b.recvFrame(p); ep != nil {
@@ -218,6 +225,67 @@ func (b *udpBind) recvFrame(p []byte) ([]byte, conn.Endpoint) {
 		return data, e
 	}
 	return nil, nil // the relay went away meanwhile; a nil *relayEndpoint is not a nil Endpoint
+}
+
+// probe answers a ping from a peer's direct endpoint, and hands on a pong.
+func (b *udpBind) probe(p []byte, from conn.Endpoint) {
+	typ, n, ok := relay.ParseProbe(p)
+	if !ok || from == nil {
+		return
+	}
+	src, err := netip.ParseAddrPort(from.DstToString())
+	if err != nil {
+		return
+	}
+	b.mu.Lock()
+	allowed, onPong := b.probeIPs[src.Addr().Unmap()], b.onPong
+	b.mu.Unlock()
+	switch {
+	case typ == relay.TypePing && allowed:
+		// To where the ping came from: a NAT may have given the peer
+		// another port than it advertised.
+		_ = b.Bind.Send([][]byte{relay.AppendProbe(nil, relay.TypePong, n)}, from)
+	case typ == relay.TypePong && onPong != nil:
+		onPong(src, n)
+	}
+}
+
+// SetProbePeers sets the addresses whose pings are answered: the peers'
+// direct endpoints (ADR-0082).
+func (d *Device) SetProbePeers(ips []netip.Addr) {
+	m := make(map[netip.Addr]bool, len(ips))
+	for _, ip := range ips {
+		m[ip.Unmap()] = true
+	}
+	d.bind.mu.Lock()
+	d.bind.probeIPs = m
+	d.bind.mu.Unlock()
+}
+
+// OnPong sets what receives pongs: their source and nonce. It runs on
+// WireGuard's receive path, so it must not block.
+func (d *Device) OnPong(fn func(from netip.AddrPort, n relay.Nonce)) {
+	d.bind.mu.Lock()
+	d.bind.onPong = fn
+	d.bind.mu.Unlock()
+}
+
+// Probe sends a ping to a peer's direct endpoint, from WireGuard's socket:
+// it also opens this side's NAT mapping towards the peer.
+func (d *Device) Probe(to netip.AddrPort, n relay.Nonce) error {
+	ep, err := d.bind.Bind.ParseEndpoint(to.String())
+	if err != nil {
+		return err
+	}
+	return d.bind.Bind.Send([][]byte{relay.AppendProbe(nil, relay.TypePing, n)}, ep)
+}
+
+// HasRelay reports whether the relay's address is known: relay endpoints
+// work only from then on.
+func (d *Device) HasRelay() bool {
+	d.bind.mu.Lock()
+	defer d.bind.mu.Unlock()
+	return d.bind.relayAP.IsValid()
 }
 
 // ParseEndpoint also accepts "relay:<node id>".

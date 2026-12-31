@@ -60,6 +60,9 @@ type Status struct {
 	// in it (ADR-0031).
 	Domain string `json:"dns_domain,omitempty"`
 	DNS    string `json:"dns,omitempty"`
+	// DNSAll is true while the system sends every name to the agent, not
+	// only the mesh's: apps read this rather than DNS's words (ADR-0081).
+	DNSAll bool `json:"dns_all,omitempty"`
 	// DNSUpstream receives names outside the mesh: the exit node's agent,
 	// or on an exit node the host's resolver (ADR-0034).
 	DNSUpstream netip.AddrPort `json:"dns_upstream,omitzero"`
@@ -132,7 +135,7 @@ func (a *Agent) status() (Status, error) {
 	}
 	s.Dropped = a.dev.Filter.Dropped()
 	s.ExitNode, s.ExitError, s.DNS, s.DNSUpstream, s.LocalRoutes = a.exitChoice, a.exitErr, a.dnsMode, a.dnsUp, local
-	s.ExitDNSRequired = a.cfg.ExitDNSRequired
+	s.ExitDNSRequired, s.DNSAll = a.cfg.ExitDNSRequired, a.dnsAllNames
 	s.RoutesError, s.RelayVia, s.ExitDNS = a.routesErr, a.relayVia, a.exitDNS
 	if a.netmap != nil {
 		s.MapVersion = a.netmap.Version

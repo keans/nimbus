@@ -40,6 +40,9 @@ public struct Status: Codable, Sendable, Equatable {
     public var localRoutes: [String]?
     public var dnsDomain: String?
     public var dns: String?
+    /// The system sends every name to the agent, not only the mesh's
+    /// (ADR-0081): read this, not `dns`'s words.
+    public var dnsAll: Bool?
     public var serverPins: [String]?
     /// Rules applied to packets from the tunnel, -1 without a policy.
     public var accessRules: Int
@@ -54,7 +57,7 @@ public struct Status: Codable, Sendable, Equatable {
         case offersExit = "offers_exit", exitError = "exit_error", localRoutes = "local_routes"
         case exitDNSBypass = "exit_dns_bypass", exitDNSRequired = "exit_dns_required"
         case exitNodeBlocked = "exit_node_blocked", routesError = "routes_error", relayVia = "relay_via"
-        case dnsDomain = "dns_domain", serverPins = "server_pins", accessRules = "access_rules"
+        case dnsDomain = "dns_domain", dnsAll = "dns_all", serverPins = "server_pins", accessRules = "access_rules"
     }
 }
 

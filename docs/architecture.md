@@ -109,13 +109,14 @@ sequenceDiagram
    - The server blocks until the map version is greater than `V`.
    - The returned peers go to the **reconciler**. For each peer it picks the `local_endpoint` if the peer shares this node's public IP (same NAT), otherwise the `endpoint`. The server sends a peer's `local_endpoint` only to nodes with the same public address, so others do not learn its private network ([ADR-0071](adr/0071-privacy-of-locations-and-lookups.md)). It skips any peer whose addresses or endpoint are invalid, then applies the remaining changes with one UAPI `IpcSet` per peer, so a single bad entry cannot block the others.
    - On 401 the agent re-registers. On other errors it backs off exponentially, up to 1 minute.
-   - If the server relays, the agent says hello to the relay every 25 seconds. Every 5 seconds it moves a peer without a handshake 15 seconds after its direct endpoint was set, or with a handshake older than 3 minutes, to the relay endpoint `relay:<node id>`. A relayed peer goes back to direct when the relay fails or the peer advertises a new endpoint ([ADR-0027](adr/0027-relay.md)). Before each hello the agent checks that the server answers STUN; if UDP to the server is blocked, it relays over a stream on the server's HTTPS port instead (`GET /api/v1/relay`, upgraded), with the same frames, and goes back to UDP once STUN answers again ([ADR-0063](adr/0063-relay-over-https.md)).
+   - If the server relays, the agent says hello to the relay every 25 seconds. A new peer starts on its relay endpoint `relay:<node id>`, which works at once. The agent pings the peer's direct endpoint from the WireGuard socket, every second for 15 seconds and then once a minute, and a pong moves the peer to the direct path ([ADR-0082](adr/0082-relay-first-then-direct.md)). Every second it moves a direct peer without a handshake 5 seconds after its endpoint was set, or with a handshake older than 3 minutes, back to the relay. A relayed peer goes direct when the relay fails ([ADR-0027](adr/0027-relay.md)). Before each hello the agent checks that the server answers STUN; if UDP to the server is blocked, it relays over a stream on the server's HTTPS port instead (`GET /api/v1/relay`, upgraded), with the same frames, and goes back to UDP once STUN answers again ([ADR-0063](adr/0063-relay-over-https.md)).
 
    ```mermaid
    flowchart LR
-       direct["direct endpoint"] -- "no handshake for 15 s,<br/>or session older than 3 min" --> relay["relay:&lt;node id&gt;"]
+       new["new peer or endpoint"] --> relay["relay:&lt;node id&gt;"]
+       relay -- "pong to a probe" --> direct["direct endpoint"]
+       direct -- "no handshake for 5 s,<br/>or session older than 3 min" --> relay
        relay -- "no handshake for 3 min" --> direct
-       relay -- "peer advertises a new endpoint" --> direct
    ```
 
    How a change reaches every node:

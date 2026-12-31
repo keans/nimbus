@@ -205,73 +205,6 @@ func TestReconcileUsesLocalEndpointBehindSameNAT(t *testing.T) {
 	}
 }
 
-func TestCheckPathsSwitchesToRelayAndBack(t *testing.T) {
-	rec := &recorder{}
-	now := time.Unix(1_800_000_000, 0)
-	r := NewReconciler(rec, identity, overlay, selfIP)
-	r.Now = func() time.Time { return now }
-	r.Relay = func(id string) string { return wg.RelayPrefix + id }
-	a, ah := peer(t, "a", "100.80.0.2", "192.0.2.1:51820")
-	a.NodeID = "000000000000000a"
-	b, _ := peer(t, "b", "100.80.0.3", "192.0.2.2:51820")
-	b.NodeID = "000000000000000b"
-	if err := r.Apply([]proto.Peer{a, b}); err != nil {
-		t.Fatal(err)
-	}
-	stats := map[string]wg.PeerStats{}
-	check := func(want ...Switch) {
-		t.Helper()
-		rec.calls = nil
-		got, err := r.CheckPaths(stats)
-		// Peers are checked in public-key order, which is random here.
-		slices.SortFunc(got, func(x, y Switch) int { return strings.Compare(x.Hostname, y.Hostname) })
-		if err != nil || !slices.Equal(got, want) {
-			t.Fatalf("switches = %v, %v; want %v", got, err, want)
-		}
-	}
-
-	// Too early to give up on the direct path.
-	now = now.Add(DirectTimeout - time.Second)
-	check()
-	// b handshook directly; a did not and moves to the relay.
-	stats[b.PublicKey] = wg.PeerStats{LastHandshake: now}
-	now = now.Add(2 * time.Second)
-	check(Switch{Hostname: "a", Relayed: true})
-	if len(rec.calls) != 1 || rec.calls[0] != "public_key="+ah+"\nendpoint=relay:000000000000000a\n" {
-		t.Fatalf("calls %q", rec.calls)
-	}
-	// A handshake through the relay keeps it there; a stays relayed when
-	// only its addresses change.
-	stats[a.PublicKey] = wg.PeerStats{LastHandshake: now}
-	a.AllowedIPs = []netip.Prefix{netip.MustParsePrefix("100.80.0.4/32")}
-	rec.calls = nil
-	if err := r.Apply([]proto.Peer{a, b}); err != nil {
-		t.Fatal(err)
-	}
-	if len(rec.calls) != 1 || !strings.Contains(rec.calls[0], "endpoint=relay:000000000000000a\n") {
-		t.Fatalf("relayed peer reconfigured directly: %q", rec.calls)
-	}
-	now = now.Add(time.Minute)
-	stats[b.PublicKey] = wg.PeerStats{LastHandshake: now}
-	check()
-	// b's direct session goes stale: relay. a's relay goes stale too:
-	// direct again.
-	now = now.Add(StaleAfter + time.Second)
-	check(Switch{Hostname: "a", Relayed: false}, Switch{Hostname: "b", Relayed: true})
-	if !strings.Contains(strings.Join(rec.calls, ""), "endpoint=192.0.2.1:51820\n") {
-		t.Fatalf("a not moved back: %q", rec.calls)
-	}
-	// A new advertised endpoint gets a direct try.
-	b.Endpoint = "192.0.2.9:51820"
-	rec.calls = nil
-	if err := r.Apply([]proto.Peer{a, b}); err != nil {
-		t.Fatal(err)
-	}
-	if len(rec.calls) != 1 || !strings.Contains(rec.calls[0], "endpoint=192.0.2.9:51820\n") {
-		t.Fatalf("calls %q", rec.calls)
-	}
-}
-
 func TestCheckPathsWithoutRelay(t *testing.T) {
 	rec := &recorder{}
 	now := time.Unix(1_800_000_000, 0)
@@ -286,39 +219,6 @@ func TestCheckPathsWithoutRelay(t *testing.T) {
 	rec.calls = nil
 	if got, err := r.CheckPaths(nil); len(got) != 0 || err != nil || len(rec.calls) != 0 {
 		t.Fatalf("switched without a relay: %v %v %q", got, err, rec.calls)
-	}
-}
-
-func TestRetryDirectAfterRoaming(t *testing.T) {
-	rec := &recorder{}
-	now := time.Unix(1_800_000_000, 0)
-	r := NewReconciler(rec, identity, overlay, selfIP)
-	r.Now = func() time.Time { return now }
-	r.Relay = func(id string) string { return wg.RelayPrefix + id }
-	a, ah := peer(t, "a", "100.80.0.2", "192.0.2.1:51820")
-	a.NodeID = "000000000000000a"
-	b, _ := peer(t, "b", "100.80.0.3", "192.0.2.2:51820")
-	b.NodeID = "000000000000000b"
-	if err := r.Apply([]proto.Peer{a, b}); err != nil {
-		t.Fatal(err)
-	}
-	now = now.Add(DirectTimeout + time.Second)
-	stats := map[string]wg.PeerStats{b.PublicKey: {LastHandshake: now}}
-	if got, _ := r.CheckPaths(stats); len(got) != 1 {
-		t.Fatalf("switches %v", got)
-	}
-	rec.calls = nil
-	got, err := r.RetryDirect()
-	if err != nil || len(got) != 1 || got[0] != (Switch{Hostname: "a"}) {
-		t.Fatalf("retry: %v %v", got, err)
-	}
-	if len(rec.calls) != 1 || rec.calls[0] != "public_key="+ah+"\nendpoint=192.0.2.1:51820\n" {
-		t.Fatalf("calls %q", rec.calls)
-	}
-	// The direct path gets a full DirectTimeout again.
-	now = now.Add(DirectTimeout - time.Second)
-	if got, _ := r.CheckPaths(stats); len(got) != 0 {
-		t.Fatalf("relayed again too early: %v", got)
 	}
 }
 
@@ -443,91 +343,225 @@ func TestReconcileSubnetRoutes(t *testing.T) {
 	}
 }
 
-// A relayed node that rotates its key stays relayed under the new key: it
-// is still behind the same NAT (ADR-0035).
-func TestRotatedPeerStaysRelayed(t *testing.T) {
-	rec := &recorder{}
-	now := time.Unix(1_800_000_000, 0)
-	r := NewReconciler(rec, identity, overlay, selfIP)
-	r.Now = func() time.Time { return now }
-	r.Relay = func(id string) string { return wg.RelayPrefix + id }
-	a, _ := peer(t, "a", "100.80.0.2", "192.0.2.1:51820")
-	a.NodeID = "000000000000000a"
-	if err := r.Apply([]proto.Peer{a}); err != nil {
-		t.Fatal(err)
+// pathTest is a reconciler with a relay and a clock, and two peers.
+type pathTest struct {
+	t      *testing.T
+	rec    *recorder
+	r      *Reconciler
+	now    time.Time
+	a, b   proto.Peer
+	ah, bh string
+	stats  map[string]wg.PeerStats
+}
+
+func newPathTest(t *testing.T) *pathTest {
+	pt := &pathTest{t: t, rec: &recorder{}, now: time.Unix(1_800_000_000, 0), stats: map[string]wg.PeerStats{}}
+	pt.r = NewReconciler(pt.rec, identity, overlay, selfIP)
+	pt.r.Now = func() time.Time { return pt.now }
+	pt.r.Relay = func(id string) string { return wg.RelayPrefix + id }
+	pt.a, pt.ah = peer(t, "a", "100.80.0.2", "192.0.2.1:51820")
+	pt.a.NodeID = "000000000000000a"
+	pt.b, pt.bh = peer(t, "b", "100.80.0.3", "192.0.2.2:51820")
+	pt.b.NodeID = "000000000000000b"
+	return pt
+}
+
+func (pt *pathTest) apply(peers ...proto.Peer) string {
+	pt.t.Helper()
+	pt.rec.calls = nil
+	if err := pt.r.Apply(peers); err != nil {
+		pt.t.Fatal(err)
 	}
-	now = now.Add(DirectTimeout + time.Second)
-	if sw, _ := r.CheckPaths(map[string]wg.PeerStats{}); len(sw) != 1 || !sw[0].Relayed {
-		t.Fatalf("not relayed: %v", sw)
-	}
-	rotated, rh := peer(t, "a", "100.80.0.2", "192.0.2.1:51820")
-	rotated.NodeID = a.NodeID
-	rec.calls = nil
-	if err := r.Apply([]proto.Peer{rotated}); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(strings.Join(rec.calls, ""), "public_key="+rh+"\nendpoint=relay:000000000000000a\n") {
-		t.Fatalf("rotated peer not relayed: %q", rec.calls)
-	}
-	// A peer that WireGuard roamed onto the relay, because it relayed to
-	// us first, counts as relayed too, and stays so when it rotates.
-	b, _ := peer(t, "b", "100.80.0.3", "192.0.2.2:51820")
-	b.NodeID = "000000000000000b"
-	r.Apply([]proto.Peer{rotated, b})
-	if sw, _ := r.CheckPaths(map[string]wg.PeerStats{b.PublicKey: {Endpoint: "relay:000000000000000b"}}); len(sw) != 0 {
-		t.Fatalf("roaming is no switch: %v", sw)
-	}
-	b2, b2h := peer(t, "b", "100.80.0.3", "192.0.2.2:51820")
-	b2.NodeID = b.NodeID
-	rec.calls = nil
-	r.Apply([]proto.Peer{rotated, b2})
-	if !strings.Contains(strings.Join(rec.calls, ""), "public_key="+b2h+"\nendpoint=relay:000000000000000b\n") {
-		t.Fatalf("roamed peer not relayed after its rotation: %q", rec.calls)
-	}
-	// A moved node gets a direct try under its new key.
-	moved, mh := peer(t, "a", "100.80.0.2", "192.0.2.7:51820")
-	moved.NodeID = a.NodeID
-	rec.calls = nil
-	r.Apply([]proto.Peer{moved})
-	if !strings.Contains(strings.Join(rec.calls, ""), "public_key="+mh+"\nendpoint=192.0.2.7:51820\n") {
-		t.Fatalf("moved peer: %q", rec.calls)
+	return strings.Join(pt.rec.calls, "")
+}
+
+func (pt *pathTest) check(want ...Switch) {
+	pt.t.Helper()
+	pt.rec.calls = nil
+	got, err := pt.r.CheckPaths(pt.stats)
+	slices.SortFunc(got, func(x, y Switch) int { return strings.Compare(x.Hostname, y.Hostname) })
+	if err != nil || !slices.Equal(got, want) {
+		pt.t.Fatalf("switches = %v, %v; want %v", got, err, want)
 	}
 }
 
-// While the server is unreachable, no peer moves onto its relay, and
-// relayed peers go back to their direct endpoints (ADR-0045).
+// probed returns the host names Probes asks to ping now.
+func (pt *pathTest) probed() []string {
+	var out []string
+	for _, p := range pt.r.Probes() {
+		out = append(out, pt.r.current[p.Key].Hostname)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// New peers start on the relay, which works at once, and probe their
+// direct endpoints every second while both sides punch holes, then once a
+// minute (ADR-0082).
+func TestNewPeersStartOnTheRelay(t *testing.T) {
+	pt := newPathTest(t)
+	calls := pt.apply(pt.a, pt.b)
+	if !strings.Contains(calls, "endpoint=relay:000000000000000a\n") || !strings.Contains(calls, "endpoint=relay:000000000000000b\n") {
+		t.Fatalf("calls %q", calls)
+	}
+	if got := pt.probed(); !slices.Equal(got, []string{"a", "b"}) {
+		t.Fatalf("first probes %v", got)
+	}
+	if p := pt.r.Probes(); len(p) != 0 {
+		t.Fatalf("probed again at once: %v", p)
+	}
+	pt.now = pt.now.Add(ProbeEvery)
+	if got := pt.probed(); len(got) != 2 {
+		t.Fatalf("no quick probe: %v", got)
+	}
+	// After the window, once a minute.
+	pt.now = pt.now.Add(ProbeWindow)
+	pt.probed()
+	pt.now = pt.now.Add(ProbeEvery)
+	if got := pt.probed(); len(got) != 0 {
+		t.Fatalf("still quick: %v", got)
+	}
+	pt.now = pt.now.Add(ProbeLater)
+	if got := pt.probed(); len(got) != 2 {
+		t.Fatalf("no later probe: %v", got)
+	}
+	// A relayed path with handshakes stays, also when only addresses
+	// change.
+	pt.stats[pt.a.PublicKey] = wg.PeerStats{LastHandshake: pt.now}
+	pt.stats[pt.b.PublicKey] = wg.PeerStats{LastHandshake: pt.now}
+	pt.now = pt.now.Add(time.Minute)
+	pt.check()
+	pt.probed()
+	pt.a.AllowedIPs = []netip.Prefix{netip.MustParsePrefix("100.80.0.4/32")}
+	if calls := pt.apply(pt.a, pt.b); !strings.Contains(calls, "endpoint=relay:000000000000000a\n") {
+		t.Fatalf("relayed peer reconfigured directly: %q", calls)
+	}
+	if got := pt.probed(); len(got) != 0 {
+		t.Fatalf("an address change restarted probing: %v", got)
+	}
+	// The relay goes stale: direct again.
+	pt.now = pt.now.Add(StaleAfter + time.Second)
+	pt.check(Switch{Hostname: "a"}, Switch{Hostname: "b"})
+}
+
+// A pong moves the peer to its direct path, set up again so a handshake
+// starts at once. Without one within DirectTimeout it goes back to the
+// relay, probing less often from then on.
+func TestDirectFoundAndLost(t *testing.T) {
+	pt := newPathTest(t)
+	pt.apply(pt.a, pt.b)
+	pt.r.Probes()
+	pt.rec.calls = nil
+	s, ok, err := pt.r.DirectFound(pt.a.PublicKey)
+	if err != nil || !ok || s != (Switch{Hostname: "a"}) {
+		t.Fatalf("direct found: %v %v %v", s, ok, err)
+	}
+	if len(pt.rec.calls) != 2 || pt.rec.calls[0] != "public_key="+pt.ah+"\nremove=true\n" ||
+		!strings.Contains(pt.rec.calls[1], "endpoint=192.0.2.1:51820\n") {
+		t.Fatalf("calls %q", pt.rec.calls)
+	}
+	if _, ok, _ := pt.r.DirectFound(pt.a.PublicKey); ok {
+		t.Fatal("a second pong switched again")
+	}
+	// b handshakes on its new direct path and keeps it; a does not.
+	pt.r.DirectFound(pt.b.PublicKey)
+	pt.now = pt.now.Add(time.Second)
+	pt.stats[pt.b.PublicKey] = wg.PeerStats{LastHandshake: pt.now}
+	pt.now = pt.now.Add(DirectTimeout)
+	pt.check(Switch{Hostname: "a", Relayed: true})
+	if pt.rec.calls[0] != "public_key="+pt.ah+"\nendpoint=relay:000000000000000a\n" {
+		t.Fatalf("calls %q", pt.rec.calls)
+	}
+	// a probes again only after twice ProbeLater.
+	pt.now = pt.now.Add(ProbeLater)
+	if got := pt.probed(); len(got) != 0 {
+		t.Fatalf("probed too soon: %v", got)
+	}
+	pt.now = pt.now.Add(ProbeLater)
+	if got := pt.probed(); !slices.Equal(got, []string{"a"}) {
+		t.Fatalf("probes %v", got)
+	}
+	// b's direct session goes stale: relay. a's relay works.
+	pt.stats[pt.a.PublicKey] = wg.PeerStats{LastHandshake: pt.now.Add(StaleAfter - time.Second)}
+	pt.now = pt.now.Add(StaleAfter)
+	pt.check(Switch{Hostname: "b", Relayed: true})
+}
+
+// WireGuard roams a peer off the relay when the peer's probe found the
+// direct path first: that path works, with no DirectTimeout to meet.
+func TestRoamedOffTheRelay(t *testing.T) {
+	pt := newPathTest(t)
+	pt.apply(pt.a)
+	pt.stats[pt.a.PublicKey] = wg.PeerStats{Endpoint: "192.0.2.1:51820", LastHandshake: pt.now}
+	pt.check()
+	if got := pt.probed(); len(got) != 0 {
+		t.Fatalf("a direct peer probed: %v", got)
+	}
+	pt.now = pt.now.Add(DirectTimeout + time.Minute)
+	pt.check()
+}
+
+func TestRetryDirectAfterRoaming(t *testing.T) {
+	pt := newPathTest(t)
+	pt.apply(pt.a)
+	pt.now = pt.now.Add(ProbeWindow + time.Second)
+	pt.r.Probes()
+	pt.rec.calls = nil
+	if got := pt.r.RetryDirect(); !slices.Equal(got, []string{"a"}) {
+		t.Fatalf("retry: %v", got)
+	}
+	// It stays on the relay, which works, and probes quickly again.
+	if len(pt.rec.calls) != 0 {
+		t.Fatalf("calls %q", pt.rec.calls)
+	}
+	if got := pt.probed(); len(got) != 1 {
+		t.Fatalf("no probe: %v", got)
+	}
+	pt.now = pt.now.Add(ProbeEvery)
+	if got := pt.probed(); len(got) != 1 {
+		t.Fatalf("no quick probe: %v", got)
+	}
+}
+
+// A relayed node that rotates its key stays relayed under the new key: it
+// is still behind the same NAT (ADR-0035), so it probes only later.
+func TestRotatedPeerStaysRelayed(t *testing.T) {
+	pt := newPathTest(t)
+	pt.apply(pt.a)
+	rotated, rh := peer(t, "a", "100.80.0.2", "192.0.2.1:51820")
+	rotated.NodeID = pt.a.NodeID
+	if calls := pt.apply(rotated); !strings.Contains(calls, "public_key="+rh+"\nendpoint=relay:000000000000000a\n") {
+		t.Fatalf("rotated peer not relayed: %q", calls)
+	}
+	if got := pt.probed(); len(got) != 0 {
+		t.Fatalf("rotated peer probes at once: %v", got)
+	}
+	// A moved node starts on the relay too, probing at once.
+	moved, mh := peer(t, "a", "100.80.0.2", "192.0.2.7:51820")
+	moved.NodeID = pt.a.NodeID
+	if calls := pt.apply(moved); !strings.Contains(calls, "public_key="+mh+"\nendpoint=relay:000000000000000a\n") {
+		t.Fatalf("moved peer: %q", calls)
+	}
+	if got := pt.probed(); len(got) != 1 {
+		t.Fatalf("moved peer does not probe: %v", got)
+	}
+}
+
+// Before the relay is known, or while the server is down, peers start
+// directly; relayed peers go back to direct while it is down, and move to
+// the relay once it is back (ADR-0045).
 func TestCheckPathsWhileRelayDown(t *testing.T) {
-	rec := &recorder{}
-	now := time.Unix(1_800_000_000, 0)
-	r := NewReconciler(rec, identity, overlay, selfIP)
-	r.Now = func() time.Time { return now }
-	r.Relay = func(id string) string { return wg.RelayPrefix + id }
+	pt := newPathTest(t)
 	down := false
-	r.RelayDown = func() bool { return down }
-	a, _ := peer(t, "a", "100.80.0.2", "192.0.2.1:51820")
-	a.NodeID = "000000000000000a"
-	b, _ := peer(t, "b", "100.80.0.3", "192.0.2.2:51820")
-	b.NodeID = "000000000000000b"
-	if err := r.Apply([]proto.Peer{a}); err != nil {
-		t.Fatal(err)
-	}
-	now = now.Add(DirectTimeout + time.Second)
-	if sw, _ := r.CheckPaths(nil); len(sw) != 1 || !sw[0].Relayed {
-		t.Fatalf("a not relayed: %v", sw)
-	}
-	r.Apply([]proto.Peer{a, b})
+	pt.r.RelayDown = func() bool { return down }
+	pt.apply(pt.a)
 	down = true
-	now = now.Add(DirectTimeout + time.Second)
-	sw, _ := r.CheckPaths(nil)
-	if len(sw) != 1 || sw[0] != (Switch{Hostname: "a", Relayed: false}) {
-		t.Fatalf("relay down: switches %v, want only a back to direct", sw)
+	if calls := pt.apply(pt.a, pt.b); !strings.Contains(calls, "endpoint=192.0.2.2:51820\n") {
+		t.Fatalf("b put on a relay that is down: %q", calls)
 	}
-	now = now.Add(DirectTimeout + time.Second)
-	if sw, _ := r.CheckPaths(nil); len(sw) != 0 {
-		t.Fatalf("moved onto a relay that is down: %v", sw)
-	}
+	pt.check(Switch{Hostname: "a"})
+	pt.now = pt.now.Add(DirectTimeout + time.Second)
+	pt.check()
 	down = false
-	if sw, _ := r.CheckPaths(nil); len(sw) != 2 {
-		t.Fatalf("relay back: %v", sw)
-	}
+	pt.check(Switch{Hostname: "a", Relayed: true}, Switch{Hostname: "b", Relayed: true})
 }

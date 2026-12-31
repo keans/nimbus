@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -20,17 +21,27 @@ import (
 // KeepaliveSeconds keeps NAT/firewall state warm between peers.
 const KeepaliveSeconds = 25
 
-// Path switching (ADR-0027).
+// Path switching (ADR-0027, ADR-0082).
 const (
+	// CheckEvery is how often the agent checks paths and sends probes.
+	CheckEvery = time.Second
 	// DirectTimeout is how long a new direct path may go without a
-	// handshake before the peer is moved to the relay. Hole punching needs
-	// both sides' first packets, which the shared map update triggers
-	// within a few seconds; WireGuard retries handshakes every 5s.
-	DirectTimeout = 15 * time.Second
+	// handshake before the peer is moved to the relay. A direct path is
+	// mostly set after a probe came back, and starts with a handshake
+	// at once.
+	DirectTimeout = 5 * time.Second
 	// StaleAfter is the handshake age at which a path counts as broken.
 	// With keepalives, a working session re-handshakes every 2 minutes,
 	// and WireGuard rejects a session's keys after 3.
 	StaleAfter = 3 * time.Minute
+	// A relayed peer's direct endpoint is probed every ProbeEvery for
+	// ProbeWindow after it was set up, while both sides punch holes;
+	// then every ProbeLater, twice as long after each direct path that
+	// a probe found but that carried no handshake, up to ProbeMax.
+	ProbeEvery  = time.Second
+	ProbeWindow = 15 * time.Second
+	ProbeLater  = time.Minute
+	ProbeMax    = 15 * time.Minute
 )
 
 // Configurer is the part of the WireGuard device the reconciler needs.
@@ -100,6 +111,27 @@ var allTraffic = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustPa
 type path struct {
 	since   time.Time
 	relayed bool
+	// works: WireGuard roamed onto it, so authenticated packets came
+	// along it at since.
+	works bool
+	// A relayed path probes its peer's direct endpoint (ADR-0082): every
+	// ProbeEvery until quickUntil, then every `every`, next at probeAt.
+	quickUntil, probeAt time.Time
+	every               time.Duration
+	// probed: a direct path set because a probe came back.
+	probed bool
+}
+
+// relayedPath is a new relayed path, probing quickly while both sides
+// punch holes, from quick on.
+func relayedPath(now time.Time, quick bool, every time.Duration) *path {
+	st := &path{since: now, relayed: true, probeAt: now, every: every}
+	if quick {
+		st.quickUntil = now.Add(ProbeWindow)
+	} else {
+		st.probeAt = now.Add(every)
+	}
+	return st
 }
 
 // NewReconciler returns a reconciler for an empty device in overlay network
@@ -166,15 +198,18 @@ func (r *Reconciler) Apply(peers []proto.Peer) error {
 		if ok && o.Endpoint == p.Endpoint && slices.Equal(o.AllowedIPs, p.AllowedIPs) {
 			continue
 		}
-		// A relayed peer stays relayed while only its addresses change;
-		// a new endpoint is worth another direct try.
+		// A peer keeps its path while only its addresses change. A new
+		// one, or a new endpoint, starts on the relay, which works at
+		// once, and probes the direct path (ADR-0082).
 		ep := p.Endpoint
 		st := r.paths[k]
 		if prev, rotated := relayedByID[p.NodeID]; !ok && rotated && prev == p.Endpoint {
-			ok, o, st = true, p, &path{relayed: true}
+			// Still behind the same NAT (ADR-0035): no quick probing.
+			ok, o, st = true, p, relayedPath(now, false, ProbeLater)
 		}
-		if ok && o.Endpoint == p.Endpoint && st != nil && st.relayed {
-			if rel := r.relayFor(p); rel != "" {
+		keep := ok && o.Endpoint == p.Endpoint && st != nil
+		if !keep || st.relayed {
+			if rel := r.relayFor(p); rel != "" && !r.relayDown() {
 				ep = rel
 			}
 		}
@@ -186,7 +221,14 @@ func (r *Reconciler) Apply(peers []proto.Peer) error {
 			delete(r.paths, k)
 			continue
 		}
-		r.paths[k] = &path{since: now, relayed: ep != p.Endpoint}
+		switch {
+		case keep && st.relayed == (ep != p.Endpoint):
+			r.paths[k] = st
+		case ep != p.Endpoint:
+			r.paths[k] = relayedPath(now, true, ProbeLater)
+		default:
+			r.paths[k] = &path{since: now}
+		}
 	}
 	r.current = desired
 	if len(errs) > 0 {
@@ -348,6 +390,8 @@ func (r *Reconciler) pick(p proto.Peer) string {
 	return p.LocalEndpoint
 }
 
+func (r *Reconciler) relayDown() bool { return r.RelayDown != nil && r.RelayDown() }
+
 func (r *Reconciler) relayFor(p proto.Peer) string {
 	if r.Relay == nil || p.NodeID == "" {
 		return ""
@@ -362,17 +406,17 @@ type Switch struct {
 }
 
 // CheckPaths moves peers between their direct endpoint and the relay
-// (ADR-0027), given the device's live statistics. A direct path without a
-// handshake for DirectTimeout after it was set, or with a handshake older
-// than StaleAfter, moves to the relay. A relayed path without a handshake
-// for StaleAfter (the relay is gone) moves back to direct. Only one side
-// needs to switch: WireGuard's roaming moves the other side along when
-// authenticated packets arrive through the relay.
+// (ADR-0027, ADR-0082), given the device's live statistics. A direct path
+// without a handshake for DirectTimeout after it was set, or with a
+// handshake older than StaleAfter, moves to the relay. A relayed path
+// without a handshake for StaleAfter (the relay is gone) moves back to
+// direct. Only one side needs to switch: WireGuard's roaming moves the
+// other side along when authenticated packets arrive on the new path.
 func (r *Reconciler) CheckPaths(stats map[string]wg.PeerStats) ([]Switch, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now()
-	down := r.RelayDown != nil && r.RelayDown()
+	down := r.relayDown()
 	var out []Switch
 	var errs []error
 	for _, k := range sortedKeys(r.current) {
@@ -382,17 +426,23 @@ func (r *Reconciler) CheckPaths(stats map[string]wg.PeerStats) ([]Switch, error)
 		}
 		// WireGuard roams a peer to where its authenticated packets come
 		// from: onto the relay when the peer relays to us first, or off
-		// it. Record that, so the path state, which a key rotation carries
-		// over, is the one in use.
+		// it when the peer's probe found the direct path. Record that, so
+		// the path state, which a key rotation carries over, is the one
+		// in use.
 		if live := stats[k].Endpoint; live != "" && strings.HasPrefix(live, wg.RelayPrefix) != st.relayed {
-			st = &path{since: now, relayed: !st.relayed}
+			if st.relayed {
+				st = &path{since: now, works: true}
+			} else {
+				st = relayedPath(now, false, st.every)
+				st.works = true
+			}
 			r.paths[k] = st
 			continue
 		}
 		hs := stats[k].LastHandshake
 		// A handshake on the current path counts; an older one does not.
 		limit, ref := DirectTimeout, st.since
-		if st.relayed {
+		if st.relayed || st.works {
 			limit = StaleAfter
 		}
 		if hs.After(ref) {
@@ -414,34 +464,110 @@ func (r *Reconciler) CheckPaths(stats map[string]wg.PeerStats) ([]Switch, error)
 			errs = append(errs, fmt.Errorf("peer %s: %w", p.Hostname, err))
 			continue
 		}
-		r.paths[k] = &path{since: now, relayed: !st.relayed}
+		next := &path{since: now}
+		if !st.relayed {
+			// A direct path a probe found, but WireGuard did not take:
+			// probe less often from now on.
+			every := cmp.Or(st.every, ProbeLater)
+			if st.probed {
+				every = min(2*every, ProbeMax)
+			}
+			next = relayedPath(now, false, every)
+		}
+		r.paths[k] = next
 		out = append(out, Switch{Hostname: p.Hostname, Relayed: !st.relayed})
 	}
 	return out, errors.Join(errs...)
 }
 
-// RetryDirect moves relayed peers back to their direct endpoints, after
-// this node moved to another network where they may work (ADR-0028). If
-// they do not, CheckPaths relays them again after DirectTimeout.
-func (r *Reconciler) RetryDirect() ([]Switch, error) {
+// Probe asks for a reply from a relayed peer's direct endpoint.
+type Probe struct {
+	Key  string // base64 public key
+	Addr netip.AddrPort
+}
+
+// Probes returns the relayed peers whose direct endpoint is due for a
+// probe, and schedules the next one (ADR-0082).
+func (r *Reconciler) Probes() []Probe {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now()
-	var out []Switch
-	var errs []error
+	var out []Probe
 	for _, k := range sortedKeys(r.current) {
-		p, st := r.current[k], r.paths[k]
+		st := r.paths[k]
+		if st == nil || !st.relayed || now.Before(st.probeAt) {
+			continue
+		}
+		ap, err := netip.ParseAddrPort(r.current[k].Endpoint)
+		if err != nil {
+			continue
+		}
+		out = append(out, Probe{Key: k, Addr: ap})
+		if now.Before(st.quickUntil) {
+			st.probeAt = now.Add(ProbeEvery)
+		} else {
+			st.probeAt = now.Add(st.every)
+		}
+	}
+	return out
+}
+
+// DirectFound moves a relayed peer to its direct endpoint, which answered
+// a probe. The peer is set up again, so WireGuard starts a handshake on
+// the new path at once: DirectTimeout judges it by that.
+func (r *Reconciler) DirectFound(key string) (Switch, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p, ok := r.current[key]
+	st := r.paths[key]
+	if !ok || st == nil || !st.relayed {
+		return Switch{}, false, nil
+	}
+	if err := r.dev.IpcSet(fmt.Sprintf("public_key=%s\nremove=true\n", mustHexKey(key))); err != nil {
+		return Switch{}, false, fmt.Errorf("peer %s: %w", p.Hostname, err)
+	}
+	if err := r.dev.IpcSet(peerConfig(key, p, p.Endpoint)); err != nil {
+		// Back onto the relay, which worked.
+		if rel := r.relayFor(p); rel != "" {
+			_ = r.dev.IpcSet(peerConfig(key, p, rel))
+		}
+		return Switch{}, false, fmt.Errorf("peer %s: %w", p.Hostname, err)
+	}
+	r.paths[key] = &path{since: r.now(), probed: true, every: st.every}
+	return Switch{Hostname: p.Hostname}, true, nil
+}
+
+// EndpointIPs are the addresses peers' probes may come from: their
+// direct endpoints' (ADR-0082).
+func (r *Reconciler) EndpointIPs() []netip.Addr {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []netip.Addr
+	for _, p := range r.current {
+		if ap, err := netip.ParseAddrPort(p.Endpoint); err == nil {
+			out = append(out, ap.Addr().Unmap())
+		}
+	}
+	return out
+}
+
+// RetryDirect probes relayed peers' direct endpoints quickly again, after
+// this node moved to another network where they may work (ADR-0028,
+// ADR-0082). They stay on the relay meanwhile. It returns the peers.
+func (r *Reconciler) RetryDirect() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := r.now()
+	var out []string
+	for _, k := range sortedKeys(r.current) {
+		st := r.paths[k]
 		if st == nil || !st.relayed {
 			continue
 		}
-		if err := r.dev.IpcSet(fmt.Sprintf("public_key=%s\nendpoint=%s\n", mustHexKey(k), p.Endpoint)); err != nil {
-			errs = append(errs, fmt.Errorf("peer %s: %w", p.Hostname, err))
-			continue
-		}
-		r.paths[k] = &path{since: now}
-		out = append(out, Switch{Hostname: p.Hostname})
+		st.quickUntil, st.probeAt, st.every = now.Add(ProbeWindow), now, ProbeLater
+		out = append(out, r.current[k].Hostname)
 	}
-	return out, errors.Join(errs...)
+	return out
 }
 
 func peerConfig(key string, p proto.Peer, endpoint string) string {

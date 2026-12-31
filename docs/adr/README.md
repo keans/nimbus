@@ -84,3 +84,5 @@ The process is defined in [0001](0001-record-architecture-decisions.md). New ADR
 | [0078](0078-server-init-makes-no-join-code.md) | server init creates no join code | accepted |
 | [0079](0079-extension-stop-leaves-settings-to-the-system.md) | An extension's stop leaves the network settings to the system | accepted |
 | [0080](0080-server-host-node-endpoint.md) | A node on the server's host: its address, not loopback, and the server's answers from any loopback address | accepted |
+| [0081](0081-dns-all-in-status.md) | The status says in a field whether every name goes to the agent | accepted |
+| [0082](0082-relay-first-then-direct.md) | Start on the relay, move to direct once a probe gets through | accepted |

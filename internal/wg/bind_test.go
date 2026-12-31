@@ -311,3 +311,64 @@ func TestFromAddrLoopback(t *testing.T) {
 		t.Error("nil source or no server matched")
 	}
 }
+
+// A ping from a peer's direct endpoint gets a pong from the WireGuard
+// socket; one from elsewhere gets nothing. Pongs go to OnPong, and
+// neither reaches WireGuard (ADR-0082).
+func TestBindProbes(t *testing.T) {
+	b := newBind(conn.NewStdNetBind())
+	fns, port, err := b.Open(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	got := recvLoop(t, fns)
+	d := &Device{bind: b}
+	pongs := make(chan relay.Nonce, 4)
+	d.OnPong(func(from netip.AddrPort, n relay.Nonce) { pongs <- n })
+	to := net.UDPAddrFromAddrPort(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port))
+
+	peerConn, _ := net.ListenPacket("udp4", "127.0.0.1:0")
+	defer peerConn.Close()
+	ping := relay.AppendProbe(nil, relay.TypePing, relay.Nonce{7})
+	read := func() ([]byte, bool) {
+		buf := make([]byte, 64)
+		peerConn.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+		n, _, err := peerConn.ReadFrom(buf)
+		return buf[:n], err == nil
+	}
+	// Not a peer's address yet: no answer.
+	peerConn.WriteTo(ping, to)
+	if p, ok := read(); ok {
+		t.Fatalf("answered a stranger: %q", p)
+	}
+	d.SetProbePeers([]netip.Addr{netip.MustParseAddr("127.0.0.1")})
+	peerConn.WriteTo(ping, to)
+	p, ok := read()
+	if typ, n, valid := relay.ParseProbe(p); !ok || !valid || typ != relay.TypePong || n != (relay.Nonce{7}) {
+		t.Fatalf("pong %q %v", p, ok)
+	}
+	// This node's own ping, and the peer's pong.
+	peerAP := peerConn.LocalAddr().(*net.UDPAddr).AddrPort()
+	if err := d.Probe(peerAP, relay.Nonce{9}); err != nil {
+		t.Fatal(err)
+	}
+	p, _ = read()
+	if typ, n, _ := relay.ParseProbe(p); typ != relay.TypePing || n != (relay.Nonce{9}) {
+		t.Fatalf("ping %q", p)
+	}
+	peerConn.WriteTo(relay.AppendProbe(nil, relay.TypePong, relay.Nonce{9}), to)
+	select {
+	case n := <-pongs:
+		if n != (relay.Nonce{9}) {
+			t.Fatalf("pong nonce %v", n)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no pong")
+	}
+	// Nothing of it reached WireGuard.
+	peerConn.WriteTo([]byte("wireguard"), to)
+	if r := <-got; string(r.p) != "wireguard" {
+		t.Fatalf("got %q", r.p)
+	}
+}

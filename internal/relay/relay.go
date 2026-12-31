@@ -10,6 +10,12 @@
 //	hello  node -> relay   "NR" 0x01 | public key [32] | unix ms [8] | MAC [32]
 //	send   node -> relay   "NR" 0x02 | destination node id [8] | WireGuard packet
 //	recv   relay -> node   "NR" 0x03 | source node id [8]      | WireGuard packet
+//	ping   node -> node    "NR" 0x04 | nonce [8]
+//	pong   node -> node    "NR" 0x05 | the ping's nonce [8]
+//
+// Pings and pongs never pass the relay: a node sends them to a peer's
+// direct endpoint, from its WireGuard socket, to find out whether the
+// direct path works while traffic goes through the relay (ADR-0082).
 package relay
 
 import (
@@ -31,7 +37,30 @@ const (
 	TypeHello byte = 0x01
 	TypeSend  byte = 0x02
 	TypeRecv  byte = 0x03
+	TypePing  byte = 0x04
+	TypePong  byte = 0x05
 )
+
+// NonceLen is the size of a probe's nonce.
+const NonceLen = 8
+
+// Nonce ties a pong to its ping: one sent from elsewhere cannot guess it.
+type Nonce [NonceLen]byte
+
+// AppendProbe appends a ping or pong frame to dst.
+func AppendProbe(dst []byte, typ byte, n Nonce) []byte {
+	return append(append(dst, 'N', 'R', typ), n[:]...)
+}
+
+// ParseProbe returns the type and nonce of a ping or pong frame.
+func ParseProbe(b []byte) (byte, Nonce, bool) {
+	var n Nonce
+	if len(b) != 3+NonceLen || !Is(b) || (Type(b) != TypePing && Type(b) != TypePong) {
+		return 0, n, false
+	}
+	copy(n[:], b[3:])
+	return Type(b), n, true
+}
 
 const (
 	// HeaderLen is the size of a send or recv header.

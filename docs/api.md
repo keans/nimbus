@@ -51,6 +51,12 @@ A request that needs a higher role gets `403`.
 Errors are `{"error": "<message>"}` with a 4xx or 5xx status. An unknown path
 is `404`.
 
+The status field `dns` describes how this node resolves names, in words
+for people. `dns_all` is `true` while the system sends every name to the
+agent, not only the mesh's, as it does with an exit node; it is left out
+otherwise. Programs read `dns_all` rather than the words of `dns`
+([ADR-0081](adr/0081-dns-all-in-status.md)).
+
 The status field `exit_dns_required` reports the saved policy in use. With an exit selected, this policy blocks off-tunnel TCP/UDP ports 53 and 853. The optional `exit_dns_bypass` explains why the system resolver is not using the exit DNS service. With enforcement enabled those queries may fail. A change to this warning wakes status readers. If firewall setup fails, `PUT /v1/exit-node` returns 500 and keeps the previous choice.
 
 The revision changes when the map, the exit node, a peer's path (direct or

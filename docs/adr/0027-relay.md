@@ -1,6 +1,6 @@
 # 0027. Relay on the coordination server for nodes that cannot connect directly
 
-- Status: accepted, amended by [0028](0028-roaming.md), [0036](0036-server-key-rotation.md), [0063](0063-relay-over-https.md), [0066](0066-dos-limits.md), [0067](0067-hardening-after-review.md)
+- Status: accepted, amended by [0028](0028-roaming.md), [0036](0036-server-key-rotation.md), [0063](0063-relay-over-https.md), [0066](0066-dos-limits.md), [0067](0067-hardening-after-review.md), [0082](0082-relay-first-then-direct.md)
 - Date: 2026-12-29
 - Amends: [0002](0002-coordination-server.md), [0026](0026-nat-traversal.md)
 

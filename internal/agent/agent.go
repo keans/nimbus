@@ -205,7 +205,9 @@ type Agent struct {
 	exitErr     string
 	routesErr   string // why the routes are not as they should be (ADR-0061)
 	relayVia    string // "udp" or "https", how the relay is reached (ADR-0063)
+	probes      probes // pings to relayed peers' direct endpoints (ADR-0082)
 	dnsMode     string
+	dnsAllNames bool           // takesAllNames, for the status (ADR-0081)
 	dnsUp       netip.AddrPort // the DNS server's upstream (ADR-0034)
 	exitDNS     string         // why lookups bypass the exit node in use (ADR-0071)
 	serverIPs   []netip.Addr
@@ -596,12 +598,8 @@ func (a *Agent) afterRoaming(ctx context.Context) {
 	}
 	a.mu.Unlock()
 	if a.rec != nil {
-		switches, err := a.rec.RetryDirect()
-		for _, s := range switches {
-			a.log.Info("new network, trying direct again", "peer", s.Hostname)
-		}
-		if err != nil {
-			a.log.Warn("switch peer path", "err", err)
+		for _, name := range a.rec.RetryDirect() {
+			a.log.Info("new network, trying direct again", "peer", name)
 		}
 	}
 	a.regMu.Lock()
@@ -719,9 +717,10 @@ func (a *Agent) sayHello(ctx context.Context) error {
 	return a.dev.SendRelay(h)
 }
 
-// pathLoop moves peers between direct paths and the relay (ADR-0027).
+// pathLoop moves peers between direct paths and the relay, and probes
+// relayed peers' direct paths (ADR-0027, ADR-0082).
 func (a *Agent) pathLoop(ctx context.Context) {
-	t := time.NewTicker(5 * time.Second)
+	t := time.NewTicker(CheckEvery)
 	defer t.Stop()
 	for {
 		select {
@@ -751,6 +750,7 @@ func (a *Agent) pathLoop(ctx context.Context) {
 		if err != nil {
 			a.log.Warn("switch peer path", "err", err)
 		}
+		a.sendProbes()
 	}
 }
 
@@ -904,7 +904,15 @@ func Run(ctx context.Context, cfg Config) error {
 	// Run is the only goroutine yet: no lock needed.
 	go a.netLoop(ctx)
 	if a.relay {
-		a.rec.Relay = func(id string) string { return wg.RelayPrefix + id }
+		// Only once the relay's address is known: a relay endpoint does
+		// not work before.
+		a.rec.Relay = func(id string) string {
+			if !a.dev.HasRelay() {
+				return ""
+			}
+			return wg.RelayPrefix + id
+		}
+		a.dev.OnPong(a.pong)
 		a.rec.RelayDown = a.serverDown.Load
 		go a.relayLoop(ctx)
 		go a.pathLoop(ctx)

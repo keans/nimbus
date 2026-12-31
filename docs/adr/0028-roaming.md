@@ -1,6 +1,6 @@
 # 0028. Roaming: follow a node to another network without a restart
 
-- Status: accepted
+- Status: accepted, amended by [0082](0082-relay-first-then-direct.md)
 - Date: 2026-12-29
 - Amends: [0026](0026-nat-traversal.md), [0027](0027-relay.md)
 

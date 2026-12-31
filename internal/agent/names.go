@@ -171,7 +171,7 @@ func (a *Agent) exitDNSBypass() string {
 		return "DNS is off on this node (--no-dns)"
 	case a.domain == "":
 		return "the server has no DNS domain (--dns-domain)"
-	case !a.dnsAll || a.dnsUndo == nil || a.hostsMode:
+	case !a.takesAllNames():
 		return "the system's resolver could not be taken over"
 	case a.dnsKeepErr != "":
 		return "the system's resolver was changed and could not be taken over again"
@@ -261,10 +261,21 @@ func (a *Agent) dnsUpstream() netip.AddrPort {
 	return a.dnsUp
 }
 
+// takesAllNames says whether the system sends every name to the agent
+// now: asked for, taken over, and not fallen back to the hosts file.
+// Callers hold applyMu.
+func (a *Agent) takesAllNames() bool {
+	return a.dnsAll && a.dnsUndo != nil && !a.hostsMode
+}
+
+// setDNSState records how names resolve, and whether every name goes to
+// the agent, for the status, which does not take applyMu (ADR-0081).
+// Callers hold applyMu.
 func (a *Agent) setDNSState(s string) {
+	all := a.takesAllNames()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.dnsMode = s
+	a.dnsMode, a.dnsAllNames = s, all
 }
 
 func (a *Agent) dnsState() string {

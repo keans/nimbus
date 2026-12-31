@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.6 — 2026-12-31
 
 ### Changed
 
-- `nimbus status`, `exit-node` and `down` say when no agent runs on the host, instead of a socket error. On a Mac they point to the Nimbus app, whose agent has no socket and which shows the status itself.
+- `nimbus status`, `exit-node` and `down` say when no agent runs on the host, instead of a socket error. On a Mac they point to the Nimbus app, whose agent has no socket and which shows the status itself. On Linux and macOS they also say how to start an installed agent that is stopped. Without root, `nimbus status` still says to run it with sudo or start the agent with `--status-group`, since the group socket is also missing when the agent runs without it.
 
 ## 0.1.5 — 2026-12-30
 

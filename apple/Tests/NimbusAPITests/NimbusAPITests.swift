@@ -6,7 +6,7 @@ final class NimbusAPITests: XCTestCase {
     let statusJSON = """
     {"revision":7,"node_id":"abc","hostname":"laptop","public_key":"pk","overlay_ip":"100.80.0.5",
      "network":"100.80.0.0/16","interface":"utun4","endpoint":"203.0.113.7:51820","server":"https://coord:8443",
-     "map_version":12,"exit_node":"home","exit_node_active":true,"exit_nodes":["home"],"access_rules":-1,
+     "map_version":12,"exit_node":"home","exit_node_active":true,"exit_nodes":["home"],"access_rules":-1,"dns":"network extension, all names","dns_all":true,
      "peers":[{"hostname":"home","public_key":"k2","endpoint":"198.51.100.2:51820","exit_node":true,"relayed":true,
                "allowed_ips":["100.80.0.2/32"],"last_handshake":"2026-12-30T11:46:01.123456789Z","rx_bytes":10,"tx_bytes":20}]}
     """
@@ -16,6 +16,7 @@ final class NimbusAPITests: XCTestCase {
         XCTAssertEqual(s.revision, 7)
         XCTAssertEqual(s.exitNode, "home")
         XCTAssertEqual(s.accessRules, -1)
+        XCTAssertEqual(s.dnsAll, true)
         XCTAssertEqual(s.peers.first?.relayed, true)
         let hs = try XCTUnwrap(s.peers.first?.lastHandshake)
         XCTAssertEqual(hs.timeIntervalSince1970, 1_798_631_161.123, accuracy: 0.001)

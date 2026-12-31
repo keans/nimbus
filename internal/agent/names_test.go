@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/netip"
@@ -174,5 +175,38 @@ func TestExitDNSBypass(t *testing.T) {
 		if s.want == "" && a.exitDNS != "" || !strings.Contains(a.exitDNS, s.want) {
 			t.Errorf("step %d: %q, want %q", i, a.exitDNS, s.want)
 		}
+	}
+}
+
+// The status says whether every name goes to the agent as a field, not
+// only in the DNS description's words (ADR-0081).
+func TestDNSAllNames(t *testing.T) {
+	a := namesAgent(t)
+	undo := func() error { return nil }
+	for _, c := range []struct {
+		name                string
+		asked, taken, hosts bool
+		want                bool
+	}{
+		{"every name, taken over", true, true, false, true},
+		{"mesh names only", false, true, false, false},
+		{"not taken over", true, false, false, false},
+		{"hosts file", true, true, true, false},
+	} {
+		a.dnsAll, a.dnsUndo, a.hostsMode = c.asked, nil, c.hosts
+		if c.taken {
+			a.dnsUndo = undo
+		}
+		a.setDNSState("mode")
+		if a.dnsAllNames != c.want {
+			t.Fatalf("%s: all %v, want %v", c.name, a.dnsAllNames, c.want)
+		}
+	}
+	b, err := json.Marshal(Status{DNS: "systemd-resolved, all names through the exit node", DNSAll: true})
+	if err != nil || !strings.Contains(string(b), `"dns_all":true`) {
+		t.Fatalf("json %s %v", b, err)
+	}
+	if b, _ := json.Marshal(Status{DNS: "systemd-resolved"}); strings.Contains(string(b), "dns_all") {
+		t.Fatalf("false is left out: %s", b)
 	}
 }

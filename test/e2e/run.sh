@@ -41,7 +41,8 @@ for _ in $(seq 30); do
 done
 [[ $ok == 1 ]] || { echo "FAIL: mesh did not converge"; exit 1; }
 
-# node5's direct attempts must time out before it moves to the relay.
+# Peers start on the relay and move to direct where a probe gets through
+# (ADR-0082): node5, behind symmetric NAT, stays relayed except to node3.
 relayed() { status "$1" | jq -r '[.peers[] | select(.relayed) | .hostname] | sort | join(",")'; }
 echo "waiting for node5 to fall back to the relay..."
 ok=0
@@ -211,6 +212,7 @@ grep -q "$web" <<<"$out" || { echo "FAIL: node1's DNS server did not resolve web
 # bind mount, written in place), so the system's own lookups go there too
 # (ADR-0062).
 await node1 .dns "/etc/resolv.conf, all names through the exit node"
+expect node1 '.dns_all // false' true
 dc exec -T node1 grep -q "^nameserver ${ips[0]}$" /etc/resolv.conf ||
   { echo "FAIL: node1's resolv.conf does not point at its agent:"; dc exec -T node1 cat /etc/resolv.conf; exit 1; }
 # "web." with the dot: busybox's nslookup stops at the search domain's
@@ -245,6 +247,7 @@ done
 await node1 '.exit_node_blocked // false' true
 # No exit node, no name through it: resolv.conf is Docker's again.
 await node1 .dns "hosts file"
+expect node1 '.dns_all // false' false
 dc exec -T node1 sh -c '! grep -q nimbus /etc/resolv.conf && [ ! -e /etc/resolv.conf.nimbus-orig ]' ||
   { echo "FAIL: node1's resolv.conf was not given back:"; dc exec -T node1 cat /etc/resolv.conf; exit 1; }
 tun=$(status node1 | jq -r .interface)
@@ -638,8 +641,7 @@ done
 [[ $ok == 1 ]] || { echo "FAIL: node1 did not come back from its remembered settings"; dc logs --no-color --tail 5 node1; exit 1; }
 echo "ok: node1 rejoined from its remembered settings"
 dc exec -T node1 ping -c 1 -w 10 "${ips[3]}" >/dev/null || { echo "FAIL: node1 -> node4 after recreate"; exit 1; }
-# The restarted node1 tries node5 directly first: up to DirectTimeout plus
-# a path check before the relay takes over (ADR-0027).
+# The restarted node1 starts on the relay to node5 (ADR-0082).
 dc exec -T node1 ping -c 1 -w 30 "${ips[4]}" >/dev/null || { echo "FAIL: node1 -> node5 after recreate"; exit 1; }
 echo "ok: node1 reaches node4 again, and node5 through the relay"
 echo PASS
