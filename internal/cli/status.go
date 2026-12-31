@@ -31,13 +31,12 @@ func (c *StatusCmd) Run(*Globals) error {
 	}
 	s, err := agent.FetchStatus(ctx, socket)
 	if err != nil {
-		if noAgent(err) {
-			return noAgentErr(err)
-		}
+		// The group socket is missing too when the agent runs without
+		// --status-group, so only root can tell that no agent runs.
 		if os.Geteuid() != 0 {
 			return fmt.Errorf("%w\nRun with sudo, or start the agent with --status-group=<a group you are in>", err)
 		}
-		return err
+		return noAgentErr(err)
 	}
 	if c.JSON {
 		return printJSON(s)

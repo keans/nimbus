@@ -21,7 +21,8 @@ func noAgentErr(err error) error {
 	}
 	if runtime.GOOS == "darwin" {
 		return fmt.Errorf("no nimbus agent runs here (%w).\nIf you use the Nimbus app, its agent runs in the app, which shows the status and the exit nodes.\n"+
-			"Otherwise join this Mac with 'sudo nimbus service install --join=<code>'", err)
+			"Otherwise join this Mac with 'sudo nimbus service install --join=<code>', or start the agent with '%s'",
+			err, service.StartHint(service.Agent))
 	}
 	return fmt.Errorf("no nimbus agent runs here (%w).\nJoin this host with 'sudo nimbus service install --join=<code>', or start the agent with '%s'",
 		err, service.StartHint(service.Agent))

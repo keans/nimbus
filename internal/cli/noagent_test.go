@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/keans/nimbus/internal/agent"
+	"github.com/keans/nimbus/internal/service"
 )
 
 // Without an agent, the commands say so, and how to get one.
@@ -17,7 +18,7 @@ func TestNoAgentErr(t *testing.T) {
 		t.Fatalf("missing socket not recognized: %v", err)
 	}
 	if msg := noAgentErr(err).Error(); !strings.Contains(msg, "no nimbus agent runs here") ||
-		!strings.Contains(msg, "service install --join") || !strings.Contains(msg, agent.SocketName) {
+		!strings.Contains(msg, "service install --join") || !strings.Contains(msg, service.StartHint(service.Agent)) || !strings.Contains(msg, agent.SocketName) {
 		t.Errorf("message: %s", msg)
 	}
 	other := errors.New("permission denied")
