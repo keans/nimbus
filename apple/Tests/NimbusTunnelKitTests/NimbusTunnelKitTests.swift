@@ -142,4 +142,16 @@ final class NimbusTunnelKitTests: XCTestCase {
         }) else { return XCTFail("want timedOut") }
         wait(for: [late], timeout: 2)
     }
+
+    /// A stop waits for the core only so long: a core that hangs must not
+    /// keep the Mac "Disconnecting…".
+    func testStopWaitIsBounded() async {
+        let queue = DispatchQueue(label: "test", attributes: .concurrent)
+        let start = Date()
+        let late = await NimbusTunnel.within(0.1, on: queue) { Thread.sleep(forTimeInterval: 1) }
+        XCTAssertFalse(late)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 0.8)
+        let quick = await NimbusTunnel.within(1, on: queue) {}
+        XCTAssertTrue(quick)
+    }
 }

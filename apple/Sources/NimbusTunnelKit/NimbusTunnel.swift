@@ -123,16 +123,36 @@ public final class NimbusTunnel: @unchecked Sendable {
         }
     }
 
+    /// How long a stop waits for the core: the system ends the extension
+    /// once the stop returns, and the menu says "Disconnecting…" until then.
+    static let stopWait: TimeInterval = 2
+
     public func stop() async {
         logFile?.log("INFO", "extension stopping")
         let started = Date()
-        await withCheckedContinuation { cont in
+        let stopped = await NimbusTunnel.within(Self.stopWait, on: queue) { nimbus_stop() }
+        let seconds = Date().timeIntervalSince(started)
+        if stopped {
+            logFile?.log("INFO", String(format: "extension stopped after %.1f seconds", seconds))
+        } else {
+            // The system ends the process, and with it the core and the
+            // tunnel: waiting longer only keeps the Mac "Disconnecting…".
+            logFile?.log("WARN", String(format: "the core did not stop within %.0f seconds; the system ends it", seconds))
+        }
+    }
+
+    /// Runs `work` on `queue`; true if it finished within `seconds`.
+    static func within(_ seconds: TimeInterval, on queue: DispatchQueue, _ work: @escaping @Sendable () -> Void) async -> Bool {
+        let once = Once()
+        return await withCheckedContinuation { cont in
             queue.async {
-                nimbus_stop()
-                cont.resume()
+                work()
+                if once.claim() { cont.resume(returning: true) }
+            }
+            queue.asyncAfter(deadline: .now() + seconds) {
+                if once.claim() { cont.resume(returning: false) }
             }
         }
-        logFile?.log("INFO", String(format: "extension stopped after %.1f seconds", Date().timeIntervalSince(started)))
     }
 
     /// Serves an API request from the app (ADR-0046). It may wait, as a
@@ -256,6 +276,19 @@ private final class CompletionOnce: @unchecked Sendable {
             if let result { return result }
             result = .timedOut // a late call is ignored
             return .timedOut
+        }
+    }
+}
+
+/// Lets exactly one of several callers through.
+private final class Once: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+
+    func claim() -> Bool {
+        lock.withLock {
+            defer { done = true }
+            return !done
         }
     }
 }

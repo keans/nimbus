@@ -239,3 +239,26 @@ func Query(ctx context.Context, pc net.PacketConn, server netip.AddrPort) (netip
 		}
 	}
 }
+
+// Dial returns a socket connected to server, for Query. A sandboxed app
+// may send from a connected UDP socket but not bind an unconnected one:
+// that is a server's right, and fails with "operation not permitted"
+// (ADR-0084). Its LocalAddr is the address the system sends from.
+func Dial(network string, server netip.AddrPort) (net.PacketConn, error) {
+	c, err := net.DialUDP(network, nil, net.UDPAddrFromAddrPort(server))
+	if err != nil {
+		return nil, err
+	}
+	return connected{c}, nil
+}
+
+// connected lets Query use a connected socket: it only ever talks to the
+// one server, and reads only what that server sends.
+type connected struct{ *net.UDPConn }
+
+func (c connected) WriteTo(b []byte, _ net.Addr) (int, error) { return c.Write(b) }
+
+func (c connected) ReadFrom(b []byte) (int, net.Addr, error) {
+	n, err := c.Read(b)
+	return n, c.RemoteAddr(), err
+}

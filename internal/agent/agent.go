@@ -782,7 +782,7 @@ func Join(ctx context.Context, cfg Config) (*proto.RegisterResponse, error) {
 		return nil, err
 	}
 	_, err = a.discover(ctx, func(ctx context.Context, srv netip.AddrPort) (netip.AddrPort, error) {
-		pc, err := net.ListenPacket("udp", ":0")
+		pc, err := stun.Dial("udp", srv)
 		if err != nil {
 			return netip.AddrPort{}, err
 		}

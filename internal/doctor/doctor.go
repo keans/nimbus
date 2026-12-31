@@ -270,7 +270,7 @@ func (d *doctor) checkUDP(ctx context.Context) {
 	if d.addr.Is6() {
 		network = "udp6"
 	}
-	pc, err := net.ListenPacket(network, ":0")
+	pc, err := stun.Dial(network, target)
 	if err != nil {
 		d.add("server udp", Fail, err.Error(), "")
 		return
@@ -295,21 +295,12 @@ func (d *doctor) checkUDP(ctx context.Context) {
 	if d.info.Relay {
 		relay = "; the relay is available"
 	}
-	local := localAddrTowards(network, target)
+	local := pc.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
 	if local.IsValid() && local == mapped.Addr() {
 		d.add("server udp", OK, fmt.Sprintf("UDP reaches the server; no NAT on the way (%s)%s", mapped.Addr(), relay), "")
 		return
 	}
 	d.add("server udp", OK, fmt.Sprintf("UDP reaches the server; behind NAT, public address %s%s", mapped.Addr(), relay), "")
-}
-
-func localAddrTowards(network string, target netip.AddrPort) netip.Addr {
-	conn, err := net.Dial(network, target.String())
-	if err != nil {
-		return netip.Addr{}
-	}
-	defer conn.Close()
-	return conn.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
 }
 
 // checkAgent reads the running agent's status.

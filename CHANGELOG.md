@@ -1,10 +1,19 @@
 # Changelog
 
+## 0.1.7 — 2026-12-31
+
+### Fixed
+
+- Switching off the macOS or iOS app's tunnel took about 25 seconds and the menu said "Disconnecting…" all that time: the core's stop never saw the agent end. It now returns within milliseconds, and the extension waits for it at most 2 seconds ([ADR-0083](docs/adr/0083-bounded-extension-stop.md)).
+- In the sandboxed macOS app, Troubleshooting's "server udp" check failed with "bind: operation not permitted" and reported UDP as broken when it was not. The check and `nimbus join`'s discovery now probe from a connected socket ([ADR-0084](docs/adr/0084-connected-udp-probes.md)).
+
 ## 0.1.6 — 2026-12-31
 
 ### Changed
 
 - `nimbus status`, `exit-node` and `down` say when no agent runs on the host, instead of a socket error. On a Mac they point to the Nimbus app, whose agent has no socket and which shows the status itself. On Linux and macOS they also say how to start an installed agent that is stopped. Without root, `nimbus status` still says to run it with sudo or start the agent with `--status-group`, since the group socket is also missing when the agent runs without it.
+- New peers start on the relay and move to the direct path once a probe gets through ([ADR-0082](docs/adr/0082-relay-first-then-direct.md)). A pair that needs the relay used to connect only after about 20 seconds, while the app already showed "Connected"; it now connects within about a second, and pairs that can go direct move there a second or two later. After a network change, relayed peers stay on the relay until a direct path answers, instead of being cut off on an untried one. A relayed pair now also finds a direct path that opens later. Upgrade all agents: an older one never answers the probes.
+- The status has a `dns_all` field, true while every name goes to the agent ([ADR-0081](docs/adr/0081-dns-all-in-status.md)). The macOS app reads it instead of the wording of `dns`.
 
 ## 0.1.5 — 2026-12-30
 

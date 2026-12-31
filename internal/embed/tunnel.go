@@ -51,11 +51,15 @@ const DefaultMTU = 1280
 // Tunnel is a running agent in an extension.
 type Tunnel struct {
 	Host   *Host
+	ctx    context.Context // the agent's; ends with Stop
 	cancel context.CancelFunc
-	done   chan error
-	api    http.Handler
-	mu     sync.Mutex
-	ag     *agent.Agent
+	// done closes when the agent ends, err set: closed, not sent, so
+	// Stop and nimbus_wait both see it (ADR-0083).
+	done chan struct{}
+	err  error
+	api  http.Handler
+	mu   sync.Mutex
+	ag   *agent.Agent
 }
 
 // Config builds the agent configuration from opts and the remembered
@@ -119,10 +123,13 @@ func start(opts Options, host *Host, log *slog.Logger) (*Tunnel, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	t := &Tunnel{Host: host, cancel: cancel, done: make(chan error, 1)}
+	t := &Tunnel{Host: host, ctx: ctx, cancel: cancel, done: make(chan struct{})}
 	up := make(chan *agent.Agent, 1)
 	cfg.OnUp = func(a *agent.Agent) { up <- a }
-	go func() { t.done <- agent.Run(ctx, cfg) }()
+	go func() {
+		t.err = agent.Run(ctx, cfg)
+		close(t.done)
+	}()
 	select {
 	case a := <-up:
 		t.mu.Lock()
@@ -130,8 +137,9 @@ func start(opts Options, host *Host, log *slog.Logger) (*Tunnel, error) {
 		t.api = a.APIHandler(func(*http.Request) agent.Role { return agent.RoleRoot })
 		t.mu.Unlock()
 		return t, nil
-	case err := <-t.done:
+	case <-t.done:
 		cancel()
+		err := t.err
 		if err == nil {
 			err = errors.New("the agent stopped")
 		}
@@ -146,12 +154,15 @@ func (t *Tunnel) Stop() error {
 	t.Host.stopping = true
 	t.Host.mu.Unlock()
 	t.cancel()
-	return <-t.done
+	return t.Wait()
 }
 
-// Done reports the agent's end: the error that stopped it, such as a
-// revocation, or nil after Stop.
-func (t *Tunnel) Done() <-chan error { return t.done }
+// Wait waits for the agent's end and returns the error that stopped it,
+// such as a revocation, or nil after Stop. Any number may wait.
+func (t *Tunnel) Wait() error {
+	<-t.done
+	return t.err
+}
 
 // Request is an API call carried in a provider message.
 type Request struct {
@@ -180,7 +191,8 @@ func (t *Tunnel) API(raw []byte) []byte {
 	if h == nil {
 		return mustJSON(Response{Status: http.StatusServiceUnavailable, Body: mustJSON(map[string]string{"error": "the tunnel is not up"})})
 	}
-	r := httptest.NewRequest(req.Method, req.Path, bytes.NewReader(req.Body))
+	// Ends with the tunnel: a status long-poll must not outlive a stop.
+	r := httptest.NewRequestWithContext(t.ctx, req.Method, req.Path, bytes.NewReader(req.Body))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)

@@ -86,3 +86,5 @@ The process is defined in [0001](0001-record-architecture-decisions.md). New ADR
 | [0080](0080-server-host-node-endpoint.md) | A node on the server's host: its address, not loopback, and the server's answers from any loopback address | accepted |
 | [0081](0081-dns-all-in-status.md) | The status says in a field whether every name goes to the agent | accepted |
 | [0082](0082-relay-first-then-direct.md) | Start on the relay, move to direct once a probe gets through | accepted |
+| [0083](0083-bounded-extension-stop.md) | A stop every waiter sees, and at most 2 seconds of it | accepted |
+| [0084](0084-connected-udp-probes.md) | STUN probes from connected sockets, which a sandbox allows | accepted |

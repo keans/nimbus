@@ -1,6 +1,6 @@
 # 0079. An extension's stop leaves the network settings to the system
 
-- Status: accepted
+- Status: accepted, amended by [0083](0083-bounded-extension-stop.md)
 - Date: 2026-12-30
 - Amends: [0047](0047-network-extension.md), [0060](0060-robust-tunnel-provider.md)
 

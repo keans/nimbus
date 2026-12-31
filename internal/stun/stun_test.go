@@ -83,6 +83,34 @@ func TestServeAndQuery(t *testing.T) {
 	}
 }
 
+// A connected socket, as a sandboxed app must use, gets the same answer
+// (ADR-0084).
+func TestDialAndQuery(t *testing.T) {
+	srv, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go Serve(ctx, srv, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+
+	server := srv.LocalAddr().(*net.UDPAddr).AddrPort()
+	cl, err := Dial("udp4", server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cl.Close()
+	qctx, qcancel := context.WithTimeout(ctx, 3*time.Second)
+	defer qcancel()
+	got, err := Query(qctx, cl, server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := cl.LocalAddr().(*net.UDPAddr).AddrPort(); got != want {
+		t.Fatalf("mapped %v, want %v", got, want)
+	}
+}
+
 // An answer with the right transaction id from another address is ignored
 // (ADR-0067).
 func TestQueryIgnoresOtherSenders(t *testing.T) {

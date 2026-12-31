@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -124,9 +125,44 @@ func TestTunnel(t *testing.T) {
 
 	// The extension stops: the system removes the settings, and would not
 	// answer new ones in time.
+	// The app's status long-poll is waiting meanwhile: the stop ends it,
+	// and neither waits out its 25 seconds.
+	polled := make(chan time.Time, 1)
+	go func() {
+		tn.API([]byte(`{"method":"GET","path":"` + agent.PathStatus + `?since=` + strconv.FormatUint(s.Revision, 10) + `&wait=25s"}`))
+		polled <- time.Now()
+	}()
+	// And the extension waits for the agent's end all along, as
+	// nimbus_wait does: the stop must not depend on who sees it first
+	// (ADR-0083).
+	waited := make(chan error, 1)
+	go func() { waited <- tn.Wait() }()
+	time.Sleep(100 * time.Millisecond)
 	before := host.Current()
-	if err := tn.Stop(); err != nil {
-		t.Fatal(err)
+	stopAt := time.Now()
+	stopped := make(chan error, 1)
+	go func() { stopped <- tn.Stop() }()
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("stop still waiting while another waits for the agent")
+	}
+	if d := time.Since(stopAt); d > 3*time.Second {
+		t.Fatalf("stop took %v", d)
+	}
+	if err := <-waited; err != nil {
+		t.Fatalf("wait after stop: %v", err)
+	}
+	select {
+	case at := <-polled:
+		if d := at.Sub(stopAt); d > 3*time.Second {
+			t.Fatalf("long-poll ended %v after the stop", d)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("long-poll still waiting after the stop")
 	}
 	if last := host.Current(); !equal(last, before) || len(last.Addresses) == 0 {
 		t.Fatalf("settings after stop: %+v, want %+v", last, before)

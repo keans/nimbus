@@ -132,7 +132,7 @@ func nimbus_wait() *C.char {
 	if t == nil {
 		return nil
 	}
-	if err := <-t.Done(); err != nil {
+	if err := t.Wait(); err != nil {
 		mu.Lock()
 		if cur == t {
 			cur = nil
